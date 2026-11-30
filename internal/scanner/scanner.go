@@ -3,6 +3,7 @@ package scanner
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"os"
 	"strings"
 
@@ -10,7 +11,16 @@ import (
 	"github.com/Dharshan2208/git-scanner/internal/types"
 )
 
-func scanLines(ctx context.Context, s *bufio.Scanner, filePath string, commit string, message string) []types.Finding {
+func extractSecretMatch(submatches []string) string {
+	for i := len(submatches) - 1; i >= 1; i-- {
+		if submatches[i] != "" {
+			return submatches[i]
+		}
+	}
+	return submatches[0]
+}
+
+func scanLines(ctx context.Context, s *bufio.Scanner, filePath string, commit string, message string) ([]types.Finding, error) {
 	var findings []types.Finding
 
 	// default token limit is small; bump to handle long lines (minified json, JWTs, etc.)
@@ -20,19 +30,19 @@ func scanLines(ctx context.Context, s *bufio.Scanner, filePath string, commit st
 	for s.Scan() {
 		// Check for cancellation between lines to avoid long-running scans of huge files.
 		if err := ctx.Err(); err != nil {
-			return findings
+			return findings, err
 		}
 
 		line := s.Text()
 
 		// 1.Signature based detection
 		for _, sig := range detector.Signatures {
-			if sig.Regex.MatchString(line) {
+			for _, match := range sig.Regex.FindAllStringSubmatch(line, -1) {
 				findings = append(findings, types.Finding{
 					File:    filePath,
 					Line:    lineNum,
 					Type:    sig.Name,
-					Match:   line,
+					Match:   extractSecretMatch(match),
 					Commit:  commit,
 					Message: message,
 				})
@@ -69,14 +79,18 @@ func scanLines(ctx context.Context, s *bufio.Scanner, filePath string, commit st
 		lineNum++
 	}
 
-	return findings
+	if err := s.Err(); err != nil {
+		return findings, fmt.Errorf("scan %s: %w", filePath, err)
+	}
+
+	return findings, nil
 }
 
-// scans a file and returns findings
-func ScanFile(ctx context.Context, filePath string, commit string, message string) []types.Finding {
+// ScanFile scans a file on disk and returns any detected findings.
+func ScanFile(ctx context.Context, filePath string, commit string, message string) ([]types.Finding, error) {
 	file, err := os.Open(filePath)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("open %s: %w", filePath, err)
 	}
 	defer file.Close()
 
@@ -85,7 +99,7 @@ func ScanFile(ctx context.Context, filePath string, commit string, message strin
 }
 
 // ScanContent scans in-memory content (used for git history trees where files are not checked out).
-func ScanContent(ctx context.Context, content string, virtualPath string, commit string, message string) []types.Finding {
+func ScanContent(ctx context.Context, content string, virtualPath string, commit string, message string) ([]types.Finding, error) {
 	s := bufio.NewScanner(strings.NewReader(content))
 	return scanLines(ctx, s, virtualPath, commit, message)
 }

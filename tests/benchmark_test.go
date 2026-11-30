@@ -343,13 +343,13 @@ func runFullPipeline(ctx context.Context, repoPath string) ([]worker.Finding, ti
 	start := time.Now()
 
 	jobs := make(chan worker.Job, 200)
-	results := worker.StartWorkerPool(ctx, jobs)
+	results := worker.StartWorkerPool(ctx, jobs, nil)
 
 	go func() {
-		_ = walker.Walk(ctx, repoPath, jobs)
+		_ = walker.Walk(ctx, repoPath, jobs, nil)
 	}()
 
-	findings := aggregator.Aggregate(ctx, results)
+	findings := aggregator.Aggregate(ctx, results, nil)
 
 	elapsed := time.Since(start)
 	after := captureMemStats()
@@ -490,6 +490,9 @@ func TestGoroutineLeakCheck(t *testing.T) {
 // TestRealRepo_MediumOSS clones real OSS projects and measures false-positive
 // rate and scanner throughput on production-quality code.
 func TestRealRepo_MediumOSS(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping external OSS repository test in -short mode")
+	}
 	for _, spec := range mediumRepos {
 		spec := spec
 		t.Run(strings.ReplaceAll(spec.label, "/", "_"), func(t *testing.T) {
@@ -531,9 +534,9 @@ func BenchmarkFullPipeline_10Files(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		jobs := make(chan worker.Job, 200)
-		results := worker.StartWorkerPool(ctx, jobs)
-		go func() { _ = walker.Walk(ctx, dir, jobs) }()
-		_ = aggregator.Aggregate(ctx, results)
+		results := worker.StartWorkerPool(ctx, jobs, nil)
+		go func() { _ = walker.Walk(ctx, dir, jobs, nil) }()
+		_ = aggregator.Aggregate(ctx, results, nil)
 	}
 }
 
@@ -545,9 +548,9 @@ func BenchmarkFullPipeline_100Files(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		jobs := make(chan worker.Job, 200)
-		results := worker.StartWorkerPool(ctx, jobs)
-		go func() { _ = walker.Walk(ctx, dir, jobs) }()
-		_ = aggregator.Aggregate(ctx, results)
+		results := worker.StartWorkerPool(ctx, jobs, nil)
+		go func() { _ = walker.Walk(ctx, dir, jobs, nil) }()
+		_ = aggregator.Aggregate(ctx, results, nil)
 	}
 }
 
@@ -559,9 +562,9 @@ func BenchmarkFullPipeline_500Files(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		jobs := make(chan worker.Job, 200)
-		results := worker.StartWorkerPool(ctx, jobs)
-		go func() { _ = walker.Walk(ctx, dir, jobs) }()
-		_ = aggregator.Aggregate(ctx, results)
+		results := worker.StartWorkerPool(ctx, jobs, nil)
+		go func() { _ = walker.Walk(ctx, dir, jobs, nil) }()
+		_ = aggregator.Aggregate(ctx, results, nil)
 	}
 }
 
@@ -573,9 +576,9 @@ func BenchmarkFullPipeline_1000Files(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		jobs := make(chan worker.Job, 200)
-		results := worker.StartWorkerPool(ctx, jobs)
-		go func() { _ = walker.Walk(ctx, dir, jobs) }()
-		_ = aggregator.Aggregate(ctx, results)
+		results := worker.StartWorkerPool(ctx, jobs, nil)
+		go func() { _ = walker.Walk(ctx, dir, jobs, nil) }()
+		_ = aggregator.Aggregate(ctx, results, nil)
 	}
 }
 
@@ -587,9 +590,9 @@ func BenchmarkFullPipeline_5000Files(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		jobs := make(chan worker.Job, 200)
-		results := worker.StartWorkerPool(ctx, jobs)
-		go func() { _ = walker.Walk(ctx, dir, jobs) }()
-		_ = aggregator.Aggregate(ctx, results)
+		results := worker.StartWorkerPool(ctx, jobs, nil)
+		go func() { _ = walker.Walk(ctx, dir, jobs, nil) }()
+		_ = aggregator.Aggregate(ctx, results, nil)
 	}
 }
 
@@ -605,9 +608,9 @@ func BenchmarkRealRepo_MediumOSS(b *testing.B) {
 			b.ReportAllocs()
 			for i := 0; i < b.N; i++ {
 				jobs := make(chan worker.Job, 200)
-				results := worker.StartWorkerPool(ctx, jobs)
-				go func() { _ = walker.Walk(ctx, dir, jobs) }()
-				_ = aggregator.Aggregate(ctx, results)
+				results := worker.StartWorkerPool(ctx, jobs, nil)
+				go func() { _ = walker.Walk(ctx, dir, jobs, nil) }()
+				_ = aggregator.Aggregate(ctx, results, nil)
 			}
 		})
 	}

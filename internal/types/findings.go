@@ -9,9 +9,9 @@ type Finding struct {
 	Commit  string
 	Message string
 
-	IntroducedCommit   string 
-	RemovedCommit      string 
-	ExposureCommits    int    
-	ExposureWindow     string 
-	StillPresentInHEAD bool   
+	IntroducedCommit   string
+	RemovedCommit      string
+	ExposureCommits    int
+	ExposureWindow     string
+	StillPresentInHEAD bool
 }

@@ -1,6 +1,6 @@
 module github.com/Dharshan2208/git-scanner
 
-go 1.25.8
+go 1.25.0
 
 require (
 	github.com/go-git/go-git/v5 v5.17.2

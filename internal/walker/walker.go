@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/Dharshan2208/git-scanner/internal/metrics"
 	"github.com/Dharshan2208/git-scanner/internal/worker"
 	"github.com/go-git/go-git/v5/plumbing/object"
 )
@@ -46,62 +47,55 @@ var SkipFiles = map[string]bool{
 
 // Walk traverses the directory and sends valid file paths to jobs channel.
 // It respects ctx cancellation: when ctx is cancelled it stops the walk
-// and closes the jobs channel.
-func Walk(ctx context.Context, root string, jobs chan<- worker.Job) error {
+// and closes the jobs channel after WalkDir completes.
+// If m is non-nil it records file discovery and skip counters.
+func Walk(ctx context.Context, root string, jobs chan<- worker.Job, m *metrics.ScanMetrics) error {
 	defer close(jobs)
 
-	// Wrap filepath.WalkDir so we can bail on cancellation.
-	var walkErr error
-	done := make(chan struct{}, 1)
+	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		// Check cancellation on every directory entry.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
 
-	go func() {
-		walkErr = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-			// Check cancellation on every directory entry.
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return ctxErr
+		if err != nil {
+			return err
+		}
+
+		if d.IsDir() {
+			if SkipDirs[d.Name()] {
+				return filepath.SkipDir
 			}
-
-			if err != nil {
-				return err
-			}
-
-			if d.IsDir() {
-				if SkipDirs[d.Name()] {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-
-			if SkipFiles[d.Name()] {
-				return nil
-			}
-
-			ext := strings.ToLower(filepath.Ext(path))
-			if ValidExt[ext] {
-				select {
-				case jobs <- worker.Job{
-					FilePath: path,
-					Commit:   "",
-					Message:  "",
-				}:
-				case <-ctx.Done():
-					return ctx.Err()
-				}
-			}
-
 			return nil
-		})
-		done <- struct{}{}
-	}()
+		}
 
-	select {
-	case <-ctx.Done():
-		// Cancellation occurred mid-walk. Return the context error;
-		// the goroutine will finish and close jobs naturally.
-		return ctx.Err()
-	case <-done:
-		return walkErr
-	}
+		if SkipFiles[d.Name()] {
+			if m != nil {
+				m.Inc(metrics.FilesSkipped)
+			}
+			return nil
+		}
+
+		ext := strings.ToLower(filepath.Ext(path))
+		if ValidExt[ext] {
+			if m != nil {
+				m.Inc(metrics.FilesDiscovered)
+			}
+			select {
+			case jobs <- worker.Job{
+				FilePath: path,
+				Commit:   "",
+				Message:  "",
+			}:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		} else if m != nil {
+			m.Inc(metrics.FilesSkipped)
+		}
+
+		return nil
+	})
 }
 
 // CollectJobsFromTree collects all jobs from a git tree and returns them.

@@ -122,5 +122,3 @@ func SanitizeMultilineSecret(secret string) string {
 
 	return strings.Join(result, "\n")
 }
-
-

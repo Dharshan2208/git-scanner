@@ -12,14 +12,18 @@ import (
 
 type Finding = types.Finding
 
-// WriteMarkdown writes findings into a markdown report
-// All secrets are automatically sanitized before display (default behavior)
-func WriteMarkdown(findings []types.Finding, basePath, outputPath string) error {
-	file, err := os.Create(outputPath)
+// WriteMarkdown writes findings into a markdown report.
+// All secrets are automatically sanitized before display (default behavior).
+func WriteMarkdown(findings []types.Finding, basePath, outputPath string) (err error) {
+	file, err := os.OpenFile(outputPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
 	}
-	defer file.Close()
+	defer func() {
+		if cerr := file.Close(); err == nil {
+			err = cerr
+		}
+	}()
 
 	fmt.Fprintf(file, "# Git Scanner Report\n\n")
 	fmt.Fprintf(file, ">**Note:** Secret values are automatically redacted for security.\n\n")

@@ -6,13 +6,15 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/Dharshan2208/git-scanner/internal/metrics"
 	"github.com/Dharshan2208/git-scanner/internal/types"
 	"github.com/Dharshan2208/git-scanner/internal/utils"
 )
 
-// WriteJSON writes findings into a JSON report
-// All secrets are automatically sanitized before display (default behavior)
-func WriteJSON(findings []types.Finding, basePath, outputPath string) error {
+// WriteJSON writes findings into a JSON report.
+// All secrets are automatically sanitized before display (default behavior).
+// If m is non-nil, scan performance metrics are embedded in the report.
+func WriteJSON(findings []types.Finding, basePath, outputPath string, m *metrics.ScanMetrics) error {
 	type ReportFinding struct {
 		File    string `json:"file"`
 		Type    string `json:"type"`
@@ -29,17 +31,56 @@ func WriteJSON(findings []types.Finding, basePath, outputPath string) error {
 		StillPresentInHEAD bool   `json:"still_present_in_head,omitempty"`
 	}
 
+	type ScanMetricsJSON struct {
+		WallTimeMs      int64            `json:"wall_time_ms"`
+		FilesDiscovered int64            `json:"files_discovered"`
+		FilesScanned    int64            `json:"files_scanned"`
+		FilesSkipped    int64            `json:"files_skipped"`
+		BytesScanned    int64            `json:"bytes_scanned"`
+		FindingsByType  map[string]int   `json:"findings_by_type"`
+		PhaseTimingsMs  map[string]int64 `json:"phase_timings_ms,omitempty"`
+	}
+
 	report := struct {
-		Repository    string          `json:"repository,omitempty"`
-		ScanTime      string          `json:"scan_time"`
-		TotalFindings int             `json:"total_findings"`
-		Sanitized     bool            `json:"sanitized"`
-		Findings      []ReportFinding `json:"findings"`
+		Repository    string           `json:"repository,omitempty"`
+		ScanTime      string           `json:"scan_time"`
+		TotalFindings int              `json:"total_findings"`
+		Sanitized     bool             `json:"sanitized"`
+		Metrics       *ScanMetricsJSON `json:"metrics,omitempty"`
+		Findings      []ReportFinding  `json:"findings"`
 	}{
 		ScanTime:      getCurrentTime(),
 		TotalFindings: len(findings),
 		Sanitized:     true, // Indicates that secret values have been redacted
 		Findings:      make([]ReportFinding, len(findings)),
+	}
+
+	// Populate metrics block if available
+	if m != nil {
+		phaseTimings := make(map[string]int64)
+		for _, p := range []metrics.Phase{
+			metrics.PhaseResolve,
+			metrics.PhaseWalk,
+			metrics.PhaseScan,
+			metrics.PhaseAggregate,
+			metrics.PhaseOutput,
+			metrics.PhaseHistory,
+			metrics.PhaseLifecycle,
+		} {
+			if d := m.PhaseDuration(p); d > 0 {
+				phaseTimings[string(p)] = d.Milliseconds()
+			}
+		}
+
+		report.Metrics = &ScanMetricsJSON{
+			WallTimeMs:      m.Elapsed().Milliseconds(),
+			FilesDiscovered: m.Get(metrics.FilesDiscovered),
+			FilesScanned:    m.Get(metrics.FilesScanned),
+			FilesSkipped:    m.Get(metrics.FilesSkipped),
+			BytesScanned:    m.Get(metrics.BytesScanned),
+			FindingsByType:  m.FindingsByType(),
+			PhaseTimingsMs:  phaseTimings,
+		}
 	}
 
 	for i, f := range findings {
@@ -73,8 +114,8 @@ func WriteJSON(findings []types.Finding, basePath, outputPath string) error {
 		return err
 	}
 
-	// Write to file
-	if err := os.WriteFile(outputPath, data, 0o644); err != nil {
+	// Write to file with owner-only permissions.
+	if err := os.WriteFile(outputPath, data, 0o600); err != nil {
 		return err
 	}
 

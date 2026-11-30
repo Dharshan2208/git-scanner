@@ -5,11 +5,13 @@ import (
 	"sort"
 	"strconv"
 
+	"github.com/Dharshan2208/git-scanner/internal/metrics"
 	"github.com/Dharshan2208/git-scanner/internal/types"
 )
 
 // Aggregate collects, deduplicates, and sorts findings from a results channel.
-func Aggregate(ctx context.Context, results chan types.Finding) []types.Finding {
+// If m is non-nil it records dedup counts and findings-by-type breakdown.
+func Aggregate(ctx context.Context, results <-chan types.Finding, m *metrics.ScanMetrics) []types.Finding {
 	var final []types.Finding
 	seen := make(map[string]bool)
 
@@ -28,6 +30,11 @@ func Aggregate(ctx context.Context, results chan types.Finding) []types.Finding 
 			if !seen[key] {
 				seen[key] = true
 				final = append(final, res)
+				if m != nil {
+					m.AddFindings(res.Type, 1)
+				}
+			} else if m != nil {
+				m.Inc(metrics.FindingsDeduped)
 			}
 		}
 	}

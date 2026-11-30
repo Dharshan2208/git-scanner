@@ -1,1 +1,22 @@
-temp
+# Build & test artifacts
+/git-scanner
+*.exe
+*.test
+*.out
+coverage.out
+
+# Scan temp & generated reports
+temp/
+report.md
+report.json
+*-report.md
+*-report.json
+
+# Environment & OS/IDE files
+.env
+.env.*
+!.env.example
+.DS_Store
+.idea/
+.vscode/
+*.swp
