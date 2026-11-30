@@ -6,10 +6,23 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/Dharshan2208/git-scanner/internal/detector"
 	"github.com/Dharshan2208/git-scanner/internal/types"
 )
+
+const (
+	initialScanBufSize = 64 * 1024
+	maxScanTokenSize   = 1024 * 1024
+)
+
+var scanBufPool = sync.Pool{
+	New: func() any {
+		buf := make([]byte, initialScanBufSize)
+		return &buf
+	},
+}
 
 func extractSecretMatch(submatches []string) string {
 	for i := len(submatches) - 1; i >= 1; i-- {
@@ -27,8 +40,10 @@ func scanLines(ctx context.Context, eng *detector.Engine, s *bufio.Scanner, file
 
 	var findings []types.Finding
 
-	// Default token limit is small; bump to handle long lines (minified JSON, JWTs, etc.).
-	s.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	// Reuse initial 64KB scanner buffers across files to reduce GC pressure.
+	bufPtr := scanBufPool.Get().(*[]byte)
+	defer scanBufPool.Put(bufPtr)
+	s.Buffer((*bufPtr)[:0], maxScanTokenSize)
 
 	lineNum := 1
 	for s.Scan() {
@@ -40,6 +55,9 @@ func scanLines(ctx context.Context, eng *detector.Engine, s *bufio.Scanner, file
 
 		// 1. Signature-based detection.
 		for _, sig := range eng.Signatures {
+			if !sig.Regex.MatchString(line) {
+				continue
+			}
 			for _, match := range sig.Regex.FindAllStringSubmatch(line, -1) {
 				findings = append(findings, types.Finding{
 					File:    filePath,

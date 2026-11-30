@@ -6,55 +6,52 @@ import (
 	"strings"
 )
 
-// Match long tokens (possible secrets)
-var tokenRegex = regexp.MustCompile(`[A-Za-z0-9+/=_-]{25,}`)
+// Match long tokens (possible secrets).
+var tokenRegex = regexp.MustCompile(`[A-Za-z0-9+/=_-]{30,}`)
 
-// calculateEntropy computes Shannon entropy of a string
+// calculateEntropy computes Shannon entropy of a string without heap allocations.
 func calculateEntropy(s string) float64 {
 	if len(s) == 0 {
 		return 0
 	}
 
-	freq := make(map[rune]float64)
-	for _, c := range s {
-		freq[c]++
+	var freq [256]int
+	for i := 0; i < len(s); i++ {
+		freq[s[i]]++
 	}
 
 	var entropy float64
 	length := float64(len(s))
 
 	for _, count := range freq {
-		p := count / length
-		// Skip zero probabilities to avoid log(0) which returns -Inf
-		// and would corrupt the entropy calculation
-		if p > 0 {
-			entropy -= p * math.Log2(p)
+		if count == 0 {
+			continue
 		}
+		p := float64(count) / length
+		entropy -= p * math.Log2(p)
 	}
 
 	return entropy
 }
 
-// FindHighEntropy detects suspicious high-entropy tokens with better filtering
+// FindHighEntropy detects suspicious high-entropy tokens with false-positive filtering.
 func FindHighEntropy(line string) []string {
-	var results []string
+	if len(line) < 30 {
+		return nil
+	}
 
 	tokens := tokenRegex.FindAllString(line, -1)
+	if len(tokens) == 0 {
+		return nil
+	}
 
+	var results []string
 	for _, token := range tokens {
-		if len(token) < 30 {
+		if len(token) < 30 || isLikelyFalsePositive(token) {
 			continue
 		}
 
-		// Skip common false positives
-		if isLikelyFalsePositive(token) {
-			continue
-		}
-
-		entropy := calculateEntropy(token)
-
-		// Higher threshold (5.0) + extra checks
-		if entropy > 5.0 {
+		if calculateEntropy(token) > 5.0 {
 			results = append(results, token)
 		}
 	}
@@ -62,29 +59,23 @@ func FindHighEntropy(line string) []string {
 	return results
 }
 
-// isLikelyFalsePositive helps reduce noise from hashes, encoded data, etc.
+// isLikelyFalsePositive reduces noise from hashes, encoded headers, and repeated runs.
 func isLikelyFalsePositive(token string) bool {
 	lower := strings.ToLower(token)
 
-	// Skip common non-secret patterns
 	if strings.Contains(lower, "sha256") ||
 		strings.Contains(lower, "md5") ||
 		strings.Contains(lower, "base64") ||
 		strings.Contains(lower, "-----begin") ||
 		strings.Contains(lower, "-----end") ||
-		strings.HasPrefix(lower, "eyj") { // JWT header
+		strings.HasPrefix(lower, "eyj") {
 		return true
 	}
 
-	// Too many repeated characters (low entropy in practice)
-	if hasTooManyRepeats(token) {
-		return true
-	}
-
-	return false
+	return hasTooManyRepeats(token)
 }
 
-// hasTooManyRepeats skips strings with long runs of same character
+// hasTooManyRepeats skips strings with long runs of the same character.
 func hasTooManyRepeats(s string) bool {
 	count := 1
 	maxRepeat := 1

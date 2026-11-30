@@ -1,216 +1,202 @@
 # git-scanner
 
-`git-scanner` is a fast, concurrent CLI tool for finding leaked secrets, API keys, tokens, and credential-like strings in Git repositories. It can scan the current working tree or inspect the full commit history, making it useful for both quick local checks and deeper repository audits.
+A fast, concurrent Go CLI for detecting leaked API keys, credentials, and high-entropy secrets across working trees and full Git commit histories.
 
-The scanner combines three detection strategies:
+[![CI](https://github.com/Dharshan2208/git-scanner/actions/workflows/ci.yml/badge.svg)](https://github.com/Dharshan2208/git-scanner/actions/workflows/ci.yml)
+[![Go Version](https://img.shields.io/github/go-mod/go-version/Dharshan2208/git-scanner)](go.mod)
+[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL_3.0-blue.svg)](LICENSE)
 
-- **Signature matching** against embedded regular expressions for common providers and token formats.
-- **Keyword heuristics** for lines that look like they contain credentials, such as `api_key`, `token`, or `password`.
-- **Entropy analysis** for high-randomness strings that may be unknown or custom secrets.
+## Demo
 
-## Why This Exists
+> **Screenshot / Demo Placeholder**: Replace with a terminal recording (`asciinema` or VHS GIF) showing a `--history` scan and summary output.
 
-This project started as a hands-on way to understand how secret scanners work internally. Instead of treating tools like `git-secrets` as a black box, `git-scanner` rebuilds the core ideas in Go: walking repositories, scanning files line by line, using worker pools, inspecting Git history, and producing useful reports.
+```text
+$ git-scanner scan --local . --output report.md
+Resolved Path :  .
+[FOUND] .env | Anthropic API Key | Line : 4
+       Match: sk-ant-api03-XXXX...XXXX
+Scanning completed.....
+Total findings : 1
+Report saved to: report.md
 
-It is still a learning-driven project, but the goal is to keep the implementation practical, readable, and close to how a real security tool is structured.
+────────────────────────────────────────────────────────
+  SCAN SUMMARY
+────────────────────────────────────────────────────────
+  Wall time       : 21.4ms
+  Throughput      : 514 files/s
+  Files
+    Discovered : 11
+    Scanned    : 11
+    Skipped    : 4
+  Findings        : 1
+    ├─ Anthropic API Key   : 1
+────────────────────────────────────────────────────────
+```
 
 ## Features
 
-- Scan local repositories or clone and scan remote Git repositories.
-- Detect secrets using 52 embedded regex signatures from `internal/detector/sign.json`.
-- Catch suspicious values with keyword and Shannon entropy heuristics.
-- Scan the working tree or the full Git commit history.
-- Process files and commits concurrently using worker pools.
-- Deduplicate and sort findings for cleaner output.
-- Write reports in Markdown or JSON.
-- Sanitize matched values in console, Markdown, and JSON output to reduce accidental exposure.
-- Track secret lifecycle during history scans, including exposure count and whether a finding still exists in `HEAD`.
+- **Multi-strategy detection**:
+  - **48 embedded regex signatures** (`internal/detector/sign.json`) for AWS, OpenAI, Anthropic, GitHub, Stripe, Slack, Discord, Supabase, database URIs, and more.
+  - **Two-tier keyword heuristics** (`internal/detector/keyword.go`) distinguishing high-confidence credential keys (`api_key`, `aws_secret_access_key`) from generic keys (`token`, `secret`).
+  - **Shannon entropy analysis** (`internal/detector/entropy.go`) for unknown high-randomness tokens (`>= 30` chars, entropy `> 5.0`).
+- **Local, remote, and full-history scanning**: Scan a local directory (`--local`), shallow-clone and scan a remote HTTP/HTTPS/SSH repo in `os.TempDir()` (`--repo`), or inspect every commit tree in Git history (`--history`) without checking out commits to disk.
+- **Lifecycle exposure tracking**: Tracks when each secret was introduced, removed (including commits with zero remaining findings), total exposed commits, and whether it is still present in `HEAD`.
+- **Concurrent execution**: `runtime.NumCPU()` worker pool for working-tree files and parallel commit scanning in history mode, with graceful `SIGINT`/`SIGTERM` cancellation.
+- **Secret redaction & structured reports**: Console, Markdown, and JSON outputs redact matched secrets while preserving recognizable prefixes, and save report files with `0600` permissions.
 
-## Installation
+## Architecture
 
-### Prerequisites
-
-- Go 1.25.8 or newer, matching the version declared in `go.mod`.
-
-### Build From Source
-
-```bash
-go build -o git-scanner .
+```mermaid
+flowchart TD
+    CLI["CLI (cmd/scan.go)"] --> Engine["Scan Orchestrator (internal/engine)"]
+    Engine --> Resolve["Repo Resolver (internal/repo)"]
+    Resolve -->|--local / --repo| Mode{Scan Mode}
+    Mode -->|Working Tree| Walker["FS Walker (internal/walker)"]
+    Walker --> Pool["Worker Pool (internal/worker)"]
+    Pool --> Scanner["Line Scanner (internal/scanner)"]
+    Mode -->|--history| History["Parallel Commit Walker (internal/git)"]
+    History --> TreeWalker["Git Tree Collector (internal/walker)"]
+    TreeWalker --> Scanner
+    Scanner --> Detectors["Detectors: Engine / Keyword / Entropy (internal/detector)"]
+    Detectors --> Agg["Aggregator & Dedup (internal/aggregator)"]
+    Detectors --> Lifecycle["Lifecycle State Machine (internal/lifecycle)"]
+    Agg --> Output["Reporters: Console / Markdown / JSON (internal/output)"]
+    Lifecycle --> Output
+    Metrics["ScanMetrics (internal/metrics)"] -.-> Engine
+    Metrics -.-> Pool
+    Metrics -.-> Output
 ```
 
-### Run During Development
+## Tech Stack
+
+- **Language**: Go (`1.25.0+` in [`go.mod`](go.mod))
+- **CLI Framework**: [`github.com/spf13/cobra`](https://github.com/spf13/cobra) `v1.10.2`
+- **Git Engine**: [`github.com/go-git/go-git/v5`](https://github.com/go-git/go-git/v5) `v5.17.2`
+- **Signatures**: Embedded JSON via Go `//go:embed` (`internal/detector/sign.json`)
+
+## Prerequisites
+
+- **Go**: `1.25.0` or newer
+- **Git** *(optional)*: Required only for running external OSS repository checks (`TestRealRepo_MediumOSS`)
+
+## Installation & Running
+
+### Build from source
+
+```bash
+git clone https://github.com/Dharshan2208/git-scanner.git
+cd git-scanner
+make build
+./git-scanner scan --local .
+```
+
+### Install via `go install`
+
+```bash
+go install github.com/Dharshan2208/git-scanner@latest
+git-scanner scan --local /path/to/repo
+```
+
+### Run without building
 
 ```bash
 go run . scan --local .
 ```
 
-Signatures are embedded at build time, so the scanner does not need an external signature file at runtime.
+## Configuration & Environment Variables
 
-## Usage
+`git-scanner` configures behavior via CLI flags (no custom runtime environment variables are read by the binary itself):
 
-### Scan a Local Repository
+| Flag / Env Var | Default | Description |
+| :--- | :--- | :--- |
+| `--local <path>` | `""` | Local directory to scan (mutually exclusive with `--repo`). |
+| `--repo <url>` | `""` | Remote Git URL (`https://`, `http://`, `git@`, `ssh://`) cloned into `os.TempDir()` and cleaned up after scan. |
+| `--output <file>` | `""` | File path to save a report (`0600` permissions; console only when omitted). |
+| `--format <fmt>` | `markdown` | Report format when `--output` is set: `markdown` (`md`) or `json`. |
+| `--history` | `false` | Scan all Git commits in parallel and attach lifecycle metadata (disables shallow clone for `--repo`). |
+| `SSH_AUTH_SOCK` *(env)* | *(system)* | Used implicitly by `go-git` / `ssh-agent` when cloning private `git@`/`ssh://` repositories. |
 
-```bash
-./git-scanner scan --local /path/to/repo
-```
-
-### Scan a Remote Repository
-
-```bash
-./git-scanner scan --repo https://github.com/OWNER/REPO
-```
-
-Remote repositories are cloned into a temporary directory under `./temp` and cleaned up after the scan.
-
-### Save a Markdown Report
+## Usage Examples
 
 ```bash
-./git-scanner scan --local . --output report.md
+# Scan the current directory and print redacted findings to stdout
+./git-scanner scan --local .
+
+# Clone and scan a remote repository, saving a Markdown report
+./git-scanner scan --repo https://github.com/OWNER/REPO --output report.md
+
+# Scan full Git commit history and export JSON with scan metrics
+./git-scanner scan --local /path/to/repo --history --output report.json --format json
 ```
 
-Markdown is the default report format.
+### Default Scanning Scope
 
-### Save a JSON Report
-
-```bash
-./git-scanner scan --local . --output report.json --format json
-```
-
-### Scan Full Git History
-
-```bash
-./git-scanner scan --local . --history --output history-report.md
-```
-
-History scans inspect commit trees directly through `go-git`, so the scanner does not need to check out each commit on disk.
-
-## CLI Reference
-
-```text
-git-scanner scan (--local <path> | --repo <url>) [flags]
-
-Flags:
-  --local <path>           Local repository or directory to scan
-  --repo <url>             Remote Git repository URL to clone and scan
-  --output <file>          Optional path to save a report
-  --format markdown|json   Report format when --output is used (default: markdown)
-  --history                Scan the full Git commit history
-```
-
-`--local` and `--repo` are mutually exclusive. One of them is required.
-
-## How It Works
-
-```text
-+-------------------+
-| CLI               |
-| cmd/scan.go       |
-+---------+---------+
-          |
-          v
-+-------------------+
-| Repository        |
-| local or remote   |
-+---------+---------+
-          |
-          v
-+-------------------+
-| Walker            |
-| files or history  |
-+---------+---------+
-          |
-          v
-+-------------------+
-| Worker Pool       |
-| concurrent jobs   |
-+---------+---------+
-          |
-          v
-+-------------------+
-| Scanner           |
-| line by line      |
-+---------+---------+
-          |
-          v
-+-------------------+
-| Detectors         |
-| regex, keyword,   |
-| entropy           |
-+---------+---------+
-          |
-          v
-+-------------------+
-| Aggregator        |
-| dedupe and sort   |
-+---------+---------+
-          |
-          v
-+-------------------+
-| Output            |
-| console, md, json |
-+-------------------+
-```
-
-The working-tree scan walks files from disk and distributes them across workers. The history scan uses `go-git` to read commit trees, scans commits in parallel, and enriches findings with lifecycle information.
+- **Included extensions**: `.go`, `.js`, `.ts`, `.py`, `.env`, `.json`, `.yaml`, `.yml`, `.txt`, `.c`
+- **Skipped directories**: `.git`, `node_modules`, `vendor`, `dist`, `build`
+- **Skipped filenames**: `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `go.sum`, `composer.lock`, `.DS_Store`
+- **Size caps**: Files larger than `500 KB` are skipped in `--history` mode; single lines above `1 MB` return `bufio.ErrTooLong`.
 
 ## Project Structure
 
 ```text
 .
-├── cmd/                     # Cobra CLI commands
+├── .github/workflows/       # GitHub Actions CI workflow
+├── cmd/                     # Cobra CLI root and scan command
 ├── internal/
-│   ├── aggregator/          # Dedupe and sorting
-│   ├── detector/            # Regex signatures, keyword rules, entropy checks
-│   ├── git/                 # Git history traversal
-│   ├── lifecycle/           # History exposure tracking
-│   ├── output/              # Console, Markdown, and JSON output
-│   ├── repo/                # Local path handling and remote clone setup
-│   ├── scanner/             # Line-by-line file and content scanning
-│   ├── types/               # Shared finding types
-│   ├── utils/               # Helpers for sanitizing and formatting
-│   ├── walker/              # Filesystem and Git tree walkers
-│   └── worker/              # Concurrent worker pool
-├── tests/                   # Benchmarks and test assets
-├── main.go                  # Signature loading and CLI entry point
-├── go.mod / go.sum          # Go module metadata
-└── README.md
+│   ├── aggregator/          # Finding deduplication and sorting
+│   ├── detector/            # Embedded sign.json, Engine loader, keyword & entropy detectors
+│   ├── engine/              # Unified scan pipeline orchestrator
+│   ├── git/                 # Parallel commit traversal via go-git
+│   ├── lifecycle/           # History tree scanner and exposure state machine
+│   ├── metrics/             # Thread-safe phase timings, counters, and summary formatter
+│   ├── output/              # Console, Markdown, and JSON reporters
+│   ├── repo/                # Local path validation and context-aware remote cloning
+│   ├── scanner/             # Buffered line-by-line scanner with pooled buffers
+│   ├── types/               # Shared Finding struct
+│   ├── utils/               # Secret redaction and hash truncation helpers
+│   ├── walker/              # Filesystem and git-tree file filters
+│   └── worker/              # Concurrent file scanning worker pool
+├── tests/
+│   └── benchmark_test.go    # Synthetic pipeline tests, leak check, OSS benchmarks
+├── CONTRIBUTING.md
+├── LICENSE                  # GNU AGPL-3.0
+├── Makefile
+├── README.md
+├── go.mod
+├── go.sum
+└── main.go                  # Entry point and signal-handling context
 ```
 
-## Scanning Scope
+## Testing
 
-The scanner intentionally limits file coverage to common source and config formats:
+Run the offline unit, integration, and race-detector test suite (`make test`):
 
-```text
-.go, .js, .ts, .py, .env, .json, .yaml, .yml, .txt, .c
+```bash
+go test -race -short ./...
 ```
 
-It skips common dependency, build, and lockfile paths such as `.git`, `node_modules`, `vendor`, `dist`, `build`, `go.sum`, and package lockfiles. In history mode, very large files above 500 KB are skipped.
+Run all tests including external OSS repository checks (requires internet access and `git`):
 
-## Limitations
+```bash
+go test -race ./...
+```
 
-- File inclusion and exclusions are currently hard-coded.
-- Binary files and unsupported extensions are not scanned.
-- Entropy and keyword rules may flag non-secret values.
-- The tool does not currently support custom signature files from the CLI.
-- Remote private repositories depend on the authentication supported by `go-git` and the local environment.
+Run benchmarks:
+
+```bash
+make bench
+```
+
+## Roadmap
+
+- [ ] Scan parent-commit diffs via streaming readers in `--history` mode instead of full commit trees.
+- [ ] Add custom signature files (`--signatures`), `.gitscannerignore` / `--exclude`, configurable extensions, and `--fail-on-findings` exit codes for CI.
+- [ ] Add `Dockerfile`, `.pre-commit-config.yaml`, `CHANGELOG.md`, and issue/PR templates.
 
 ## Contributing
 
-Contributions are welcome. Good areas to improve include:
-
-- Adding accurate signatures for more providers.
-- Reducing false positives in entropy and keyword detection.
-- Making file inclusion, exclusions, and signature sources configurable.
-- Expanding tests for history scanning and report output.
-- Improving the report format for triage workflows.
-
-Suggested workflow:
-
-1. Fork the repository.
-2. Create a focused feature or fix branch.
-3. Make the change with clear commits.
-4. Open a pull request with a short explanation and any relevant test output.
+Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, commit guidelines, and signature testing rules.
 
 ## License
 
-This project is licensed under the AGPL-3.0 License. See [LICENSE](LICENSE) for details.
+Licensed under the [GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE).

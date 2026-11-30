@@ -6,99 +6,74 @@ import (
 )
 
 var multiWordKeywords = []string{
-	"api_key", "apikey", "api-key",
-	"secret_key", "secretkey", "secret-key",
-	"passwd", "pwd",
-	"auth_token", "access_token", "accesstoken",
+	"aws_secret_access_key",
+	"aws_access_key_id",
 	"client_secret", "clientsecret",
+	"access_token", "accesstoken",
 	"private_key", "privatekey",
-	"aws_access_key_id", "aws_secret_access_key",
+	"secret_key", "secretkey", "secret-key",
+	"auth_token",
+	"api_key", "apikey", "api-key",
+	"passwd", "pwd",
 }
 
 var genericKeywords = []string{
-	"key", "secret", "password",
-	"token", "auth", "authorization", "bearer",
-	"credential", "credentials",
+	"authorization",
+	"credentials", "credential",
+	"password",
+	"secret",
+	"bearer",
+	"token",
+	"auth",
+	"key",
 }
 
-var multiWordRegexes []*regexp.Regexp
-var genericKeywordRegexes []*regexp.Regexp
+var (
+	multiWordRegex      = buildKeywordRegex(multiWordKeywords)
+	genericKeywordRegex = buildKeywordRegex(genericKeywords)
+)
 
-func init() {
-	for _, kw := range multiWordKeywords {
-		pattern := `\b` + regexp.QuoteMeta(kw) + `\b\s*[:=]\s*["']?([A-Za-z0-9+/=_\-.@:]{8,})["']?`
-		multiWordRegexes = append(multiWordRegexes, regexp.MustCompile("(?i)"+pattern))
+func buildKeywordRegex(keywords []string) *regexp.Regexp {
+	escaped := make([]string, len(keywords))
+	for i, kw := range keywords {
+		escaped[i] = regexp.QuoteMeta(kw)
 	}
-
-	for _, kw := range genericKeywords {
-		pattern := `\b` + regexp.QuoteMeta(kw) + `\b\s*[:=]\s*["']?([A-Za-z0-9+/=_\-.@:]{8,})["']?`
-		genericKeywordRegexes = append(genericKeywordRegexes, regexp.MustCompile("(?i)"+pattern))
-	}
+	pattern := `(?i)\b(?:` + strings.Join(escaped, "|") + `)\b\s*[:=]\s*["']?([A-Za-z0-9+/=_\-.@:]{8,})["']?`
+	return regexp.MustCompile(pattern)
 }
 
-// FindKeywordBased detects secrets using keyword patterns
-// Uses two-tier approach:
-// 1. Multi-word keywords (api_key, secret_key) - standard matching
-// 2. Generic keywords (key, token) - strict matching to avoid false positives
+// FindKeywordBased detects secrets using a two-tier keyword heuristic:
+// 1. Multi-word credential identifiers (e.g. api_key, secret_key)
+// 2. Generic credential identifiers (e.g. token, password)
 func FindKeywordBased(line string) []string {
+	if !strings.ContainsAny(line, ":=") {
+		return nil
+	}
+
 	var results []string
+	results = appendKeywordMatches(results, multiWordRegex, line)
+	results = appendKeywordMatches(results, genericKeywordRegex, line)
 
-	for _, re := range multiWordRegexes {
-		results = append(results, extractMatches(re, line, false, line)...)
+	if len(results) <= 1 {
+		return results
 	}
-
-	for _, re := range genericKeywordRegexes {
-		results = append(results, extractMatches(re, line, true, line)...)
-	}
-
 	return deduplicate(results)
 }
 
-func extractMatches(re *regexp.Regexp, line string, strictMode bool, originalLine string) []string {
-	var matches []string
+func appendKeywordMatches(dst []string, re *regexp.Regexp, line string) []string {
 	for _, match := range re.FindAllStringSubmatchIndex(line, -1) {
-		if len(match) >= 4 {
-			fullMatchStart := match[0]
-			valueStart := match[2]
-			valueEnd := match[3]
-
-			if strictMode {
-				if !isValidKeywordContext(originalLine, fullMatchStart) {
-					continue
-				}
-			}
-
-			value := line[valueStart:valueEnd]
-			value = strings.Trim(value, `"' `)
-
-			// Additional validation
-			if isValidSecretValue(value) {
-				matches = append(matches, value)
-			}
+		if len(match) < 4 {
+			continue
+		}
+		value := strings.Trim(line[match[2]:match[3]], `"' `)
+		if isValidSecretValue(value) {
+			dst = append(dst, value)
 		}
 	}
-	return matches
-}
-
-func isValidKeywordContext(line string, matchStart int) bool {
-	if matchStart > 0 {
-		prevChar := line[matchStart-1]
-		if isAlphanumericOrUnderscore(prevChar) {
-			return false
-		}
-	}
-	return true
-}
-
-func isAlphanumericOrUnderscore(c byte) bool {
-	return (c >= 'a' && c <= 'z') ||
-		(c >= 'A' && c <= 'Z') ||
-		(c >= '0' && c <= '9') ||
-		c == '_'
+	return dst
 }
 
 func isValidSecretValue(value string) bool {
-	// Minimum length check
 	if len(value) < 8 {
 		return false
 	}
@@ -115,24 +90,27 @@ func isValidSecretValue(value string) bool {
 
 	hasLetter := false
 	hasNumber := false
-	for _, r := range value {
-		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' {
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
 			hasLetter = true
-		}
-		if r >= '0' && r <= '9' {
+		} else if c >= '0' && c <= '9' {
 			hasNumber = true
+		}
+		if hasLetter && hasNumber {
+			return true
 		}
 	}
 
-	return hasLetter && hasNumber
+	return false
 }
 
 func deduplicate(results []string) []string {
-	seen := make(map[string]bool)
-	var unique []string
+	seen := make(map[string]struct{}, len(results))
+	unique := make([]string, 0, len(results))
 	for _, v := range results {
-		if !seen[v] {
-			seen[v] = true
+		if _, ok := seen[v]; !ok {
+			seen[v] = struct{}{}
 			unique = append(unique, v)
 		}
 	}
