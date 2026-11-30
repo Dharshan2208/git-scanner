@@ -72,8 +72,9 @@ func TestWriteJSON_AndWriteMarkdown(t *testing.T) {
 		t.Fatalf("ReadFile JSON: %v", err)
 	}
 	var parsed struct {
-		TotalFindings int  `json:"total_findings"`
-		Sanitized     bool `json:"sanitized"`
+		Repository    string `json:"repository"`
+		TotalFindings int    `json:"total_findings"`
+		Sanitized     bool   `json:"sanitized"`
 		Metrics       struct {
 			FilesScanned int64 `json:"files_scanned"`
 			BytesScanned int64 `json:"bytes_scanned"`
@@ -86,7 +87,7 @@ func TestWriteJSON_AndWriteMarkdown(t *testing.T) {
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		t.Fatalf("invalid JSON output: %v\n%s", err, string(raw))
 	}
-	if parsed.TotalFindings != 1 || !parsed.Sanitized || parsed.Metrics.FilesScanned != 1 || parsed.Metrics.BytesScanned != 120 {
+	if parsed.Repository != dir || parsed.TotalFindings != 1 || !parsed.Sanitized || parsed.Metrics.FilesScanned != 1 || parsed.Metrics.BytesScanned != 120 {
 		t.Fatalf("unexpected JSON payload: %+v", parsed)
 	}
 	if parsed.Findings[0].File != "main.go" || parsed.Findings[0].Match != "ghp_1234...1234" {

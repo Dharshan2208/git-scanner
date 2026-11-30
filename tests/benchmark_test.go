@@ -14,6 +14,7 @@ import (
 
 	"github.com/Dharshan2208/git-scanner/internal/aggregator"
 	"github.com/Dharshan2208/git-scanner/internal/detector"
+	"github.com/Dharshan2208/git-scanner/internal/types"
 	"github.com/Dharshan2208/git-scanner/internal/walker"
 	"github.com/Dharshan2208/git-scanner/internal/worker"
 )
@@ -344,7 +345,7 @@ func captureMemStats() memStats {
 	}
 }
 
-func runFullPipeline(ctx context.Context, repoPath string) ([]worker.Finding, time.Duration, memStats, memStats) {
+func runFullPipeline(ctx context.Context, repoPath string) ([]types.Finding, time.Duration, memStats, memStats) {
 	before := captureMemStats()
 	start := time.Now()
 

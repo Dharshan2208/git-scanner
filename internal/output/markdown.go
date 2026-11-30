@@ -3,14 +3,12 @@ package output
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/Dharshan2208/git-scanner/internal/types"
 	"github.com/Dharshan2208/git-scanner/internal/utils"
 )
-
-type Finding = types.Finding
 
 // WriteMarkdown writes findings into a markdown report.
 // All secrets are automatically sanitized before display (default behavior).
@@ -33,37 +31,33 @@ func WriteMarkdown(findings []types.Finding, basePath, outputPath string) (err e
 		return nil
 	}
 
-	// Group findings by Type
 	grouped := make(map[string][]types.Finding)
 	for _, f := range findings {
 		grouped[f.Type] = append(grouped[f.Type], f)
 	}
 
-	// Sort types
-	var typesList []string
+	typesList := make([]string, 0, len(grouped))
 	for t := range grouped {
 		typesList = append(typesList, t)
 	}
 	sort.Strings(typesList)
 
-	// Write sections
 	for _, t := range typesList {
 		fmt.Fprintf(file, "## %s\n\n", t)
 
 		for _, f := range grouped[t] {
-			relPath, err := filepath.Rel(basePath, f.File)
-			if err != nil {
-				relPath = f.File // fallback to full path
-			}
-			// Sanitize secret for safe display
+			relPath := relativePath(basePath, f.File)
 			sanitizedMatch := utils.SanitizeSecret(f.Match)
 			fmt.Fprintf(file, "- **File:** `%s`  \n", relPath)
 			fmt.Fprintf(file, "  **Line:** %d  \n", f.Line)
-			fmt.Fprintf(file, "  **Match:** `%s`\n", sanitizedMatch)
-			fmt.Fprintf(file, "  **Commit:** %s  \n", f.Commit)
-			fmt.Fprintf(file, "  **Message:** `%s`  \n", f.Message)
+			fmt.Fprintf(file, "  **Match:** `%s`  \n", sanitizedMatch)
 
-			// Lifecycle enrichment (only populated for --history scans).
+			if f.Commit != "" {
+				fmt.Fprintf(file, "  **Commit:** %s  \n", f.Commit)
+				msg := strings.TrimSpace(strings.ReplaceAll(f.Message, "\n", " "))
+				fmt.Fprintf(file, "  **Message:** `%s`  \n", msg)
+			}
+
 			if f.IntroducedCommit != "" || f.ExposureWindow != "" {
 				if f.IntroducedCommit != "" {
 					fmt.Fprintf(file, "  **Introduced:** %s  \n", f.IntroducedCommit)
@@ -80,7 +74,6 @@ func WriteMarkdown(findings []types.Finding, basePath, outputPath string) (err e
 				}
 			}
 
-			// Blank line between findings for readability.
 			fmt.Fprintln(file)
 		}
 

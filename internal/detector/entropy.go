@@ -34,10 +34,22 @@ func calculateEntropy(s string) float64 {
 	return entropy
 }
 
-// FindHighEntropy detects suspicious high-entropy tokens with false-positive filtering.
+// DefaultEntropyThreshold is the Shannon entropy cutoff used by FindHighEntropy.
+const DefaultEntropyThreshold = 5.0
+
+// FindHighEntropy detects suspicious high-entropy tokens using DefaultEntropyThreshold.
 func FindHighEntropy(line string) []string {
+	return FindHighEntropyWithThreshold(line, DefaultEntropyThreshold)
+}
+
+// FindHighEntropyWithThreshold detects suspicious tokens whose Shannon entropy exceeds threshold.
+func FindHighEntropyWithThreshold(line string, threshold float64) []string {
 	if len(line) < 30 {
 		return nil
+	}
+
+	if threshold <= 0 {
+		threshold = DefaultEntropyThreshold
 	}
 
 	tokens := tokenRegex.FindAllString(line, -1)
@@ -51,7 +63,7 @@ func FindHighEntropy(line string) []string {
 			continue
 		}
 
-		if calculateEntropy(token) > 5.0 {
+		if calculateEntropy(token) > threshold {
 			results = append(results, token)
 		}
 	}

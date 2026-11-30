@@ -6,69 +6,81 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/Dharshan2208/git-scanner/internal/config"
 	"github.com/Dharshan2208/git-scanner/internal/metrics"
 	"github.com/Dharshan2208/git-scanner/internal/worker"
 	"github.com/go-git/go-git/v5/plumbing/object"
 )
 
-// extensions we care about
-var ValidExt = map[string]bool{
-	".go":   true,
-	".js":   true,
-	".ts":   true,
-	".py":   true,
-	".env":  true,
-	".json": true,
-	".yaml": true,
-	".yml":  true,
-	".txt":  true,
-	".c":    true,
+// Default filtering sets exposed for inspection and overrides.
+var (
+	ValidExt  = config.DefaultExtensions()
+	SkipDirs  = config.DefaultSkipDirs()
+	SkipFiles = config.DefaultSkipFiles()
+)
+
+// Filter controls which directories, filenames, extensions, and ignore patterns are scanned.
+type Filter struct {
+	Extensions      map[string]bool
+	SkipDirs        map[string]bool
+	SkipFiles       map[string]bool
+	ExcludePatterns []string
 }
 
-// directories to skip
-var SkipDirs = map[string]bool{
-	".git":         true,
-	"node_modules": true,
-	"vendor":       true,
-	"dist":         true,
-	"build":        true,
+// DefaultFilter returns a Filter populated with the default inclusion and exclusion sets.
+func DefaultFilter() Filter {
+	return Filter{
+		Extensions: ValidExt,
+		SkipDirs:   SkipDirs,
+		SkipFiles:  SkipFiles,
+	}
 }
 
-// files to skip even though they have proper valid extension
-var SkipFiles = map[string]bool{
-	"package-lock.json": true,
-	"yarn.lock":         true,
-	"pnpm-lock.yaml":    true,
-	"go.sum":            true,
-	"composer.lock":     true,
-	".DS_Store":         true,
+func (f Filter) normalized() Filter {
+	if f.Extensions == nil {
+		f.Extensions = ValidExt
+	}
+	if f.SkipDirs == nil {
+		f.SkipDirs = SkipDirs
+	}
+	if f.SkipFiles == nil {
+		f.SkipFiles = SkipFiles
+	}
+	return f
 }
 
-// Walk traverses the directory and sends valid file paths to jobs channel.
-// It respects ctx cancellation: when ctx is cancelled it stops the walk
-// and closes the jobs channel after WalkDir completes.
-// If m is non-nil it records file discovery and skip counters.
+// Walk traverses root using DefaultFilter and sends valid file paths to jobs.
 func Walk(ctx context.Context, root string, jobs chan<- worker.Job, m *metrics.ScanMetrics) error {
+	return WalkWithFilter(ctx, root, DefaultFilter(), jobs, m)
+}
+
+// WalkWithFilter traverses root using filter and sends valid file paths to jobs.
+// It respects ctx cancellation and closes jobs after WalkDir completes.
+func WalkWithFilter(ctx context.Context, root string, filter Filter, jobs chan<- worker.Job, m *metrics.ScanMetrics) error {
 	defer close(jobs)
+	filter = filter.normalized()
 
 	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		// Check cancellation on every directory entry.
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
 		}
-
 		if err != nil {
 			return err
 		}
 
+		relPath, relErr := filepath.Rel(root, path)
+		if relErr != nil {
+			relPath = path
+		}
+
 		if d.IsDir() {
-			if SkipDirs[d.Name()] {
+			if path != root && (filter.SkipDirs[d.Name()] || config.ShouldExclude(relPath, filter.ExcludePatterns)) {
 				return filepath.SkipDir
 			}
 			return nil
 		}
 
-		if SkipFiles[d.Name()] {
+		if filter.SkipFiles[d.Name()] || config.ShouldExclude(relPath, filter.ExcludePatterns) {
 			if m != nil {
 				m.Inc(metrics.FilesSkipped)
 			}
@@ -76,16 +88,12 @@ func Walk(ctx context.Context, root string, jobs chan<- worker.Job, m *metrics.S
 		}
 
 		ext := strings.ToLower(filepath.Ext(path))
-		if ValidExt[ext] {
+		if filter.Extensions[ext] {
 			if m != nil {
 				m.Inc(metrics.FilesDiscovered)
 			}
 			select {
-			case jobs <- worker.Job{
-				FilePath: path,
-				Commit:   "",
-				Message:  "",
-			}:
+			case jobs <- worker.Job{FilePath: path}:
 			case <-ctx.Done():
 				return ctx.Err()
 			}
@@ -97,68 +105,59 @@ func Walk(ctx context.Context, root string, jobs chan<- worker.Job, m *metrics.S
 	})
 }
 
-// CollectJobsFromTree collects all jobs from a git tree and returns them.
+// CollectJobsFromTree collects all scannable jobs from a git tree using DefaultFilter.
 func CollectJobsFromTree(ctx context.Context, tree *object.Tree, basePath string) ([]worker.Job, error) {
+	return CollectJobsFromTreeWithFilter(ctx, tree, basePath, DefaultFilter())
+}
+
+// CollectJobsFromTreeWithFilter collects scannable jobs from a git tree matching filter.
+func CollectJobsFromTreeWithFilter(ctx context.Context, tree *object.Tree, basePath string, filter Filter) ([]worker.Job, error) {
+	filter = filter.normalized()
 	var jobs []worker.Job
-	err := walkGitTreeWithCollector(ctx, tree, basePath, func(job worker.Job) {
-		jobs = append(jobs, job)
+	err := tree.Files().ForEach(func(f *object.File) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if job, ok := createJobFromGitFile(f, basePath, filter); ok {
+			jobs = append(jobs, job)
+		}
+		return nil
 	})
 	return jobs, err
 }
 
-// --- Internal implementation ---
-func walkGitTreeWithCollector(ctx context.Context, tree *object.Tree, basePath string, collector func(worker.Job)) error {
-	return tree.Files().ForEach(func(f *object.File) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-
-		job, ok := createJobFromGitFile(f, basePath)
-		if !ok {
-			return nil
-		}
-		collector(job)
-		return nil
-	})
-}
-
-// createJobFromGitFile creates a job from a git file if it passes filters
-// Returns (job, true) if valid, (empty, false) if should be skipped
-func createJobFromGitFile(f *object.File, basePath string) (worker.Job, bool) {
-	// Skip directories anywhere in the path
+func createJobFromGitFile(f *object.File, basePath string, filter Filter) (worker.Job, bool) {
 	for _, part := range strings.Split(f.Name, "/") {
-		if SkipDirs[part] {
+		if filter.SkipDirs[part] {
 			return worker.Job{}, false
 		}
 	}
 
+	if config.ShouldExclude(f.Name, filter.ExcludePatterns) {
+		return worker.Job{}, false
+	}
+
 	baseName := filepath.Base(f.Name)
-	if SkipFiles[baseName] {
+	if filter.SkipFiles[baseName] {
 		return worker.Job{}, false
 	}
 
 	ext := strings.ToLower(filepath.Ext(f.Name))
-	if !ValidExt[ext] {
+	if !filter.Extensions[ext] {
 		return worker.Job{}, false
 	}
 
-	// Skip very large files
 	if f.Size > 500*1024 {
 		return worker.Job{}, false
 	}
 
-	// Get file content
 	content, err := f.Contents()
 	if err != nil {
 		return worker.Job{}, false
 	}
 
-	fullPath := filepath.Join(basePath, f.Name)
-
 	return worker.Job{
-		FilePath: fullPath,
+		FilePath: filepath.Join(basePath, f.Name),
 		Content:  content,
-		Commit:   "",
-		Message:  "",
 	}, true
 }

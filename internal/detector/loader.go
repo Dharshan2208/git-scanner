@@ -4,6 +4,7 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"os"
 	"regexp"
 )
 
@@ -21,7 +22,7 @@ type Signature struct {
 	Regex *regexp.Regexp
 }
 
-// Engine holds compiled detection signatures loaded from embedded configuration.
+// Engine holds compiled detection signatures loaded from embedded or custom configuration.
 type Engine struct {
 	Signatures []Signature
 }
@@ -32,7 +33,19 @@ func NewEngine() (*Engine, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read embedded signatures: %w", err)
 	}
+	return compileSignatures(data)
+}
 
+// NewEngineFromFile loads and compiles secret signatures from a JSON file on disk.
+func NewEngineFromFile(path string) (*Engine, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read signatures file %q: %w", path, err)
+	}
+	return compileSignatures(data)
+}
+
+func compileSignatures(data []byte) (*Engine, error) {
 	var config struct {
 		Signatures []rawSignature `json:"signatures"`
 	}

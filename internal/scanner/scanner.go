@@ -24,6 +24,27 @@ var scanBufPool = sync.Pool{
 	},
 }
 
+// Scanner scans files and streams for secret matches using a configured detector engine.
+type Scanner struct {
+	engine           *detector.Engine
+	entropyThreshold float64
+}
+
+// New constructs a Scanner with the given detector engine and entropy threshold.
+// If entropyThreshold <= 0, detector.DefaultEntropyThreshold is used.
+func New(eng *detector.Engine, entropyThreshold float64) (*Scanner, error) {
+	if eng == nil {
+		return nil, fmt.Errorf("detector engine is nil")
+	}
+	if entropyThreshold <= 0 {
+		entropyThreshold = detector.DefaultEntropyThreshold
+	}
+	return &Scanner{
+		engine:           eng,
+		entropyThreshold: entropyThreshold,
+	}, nil
+}
+
 func extractSecretMatch(submatches []string) string {
 	for i := len(submatches) - 1; i >= 1; i-- {
 		if submatches[i] != "" {
@@ -33,11 +54,7 @@ func extractSecretMatch(submatches []string) string {
 	return submatches[0]
 }
 
-func scanLines(ctx context.Context, eng *detector.Engine, s *bufio.Scanner, filePath, commit, message string) ([]types.Finding, error) {
-	if eng == nil {
-		return nil, fmt.Errorf("detector engine is nil")
-	}
-
+func (sc *Scanner) scanLines(ctx context.Context, s *bufio.Scanner, filePath, commit, message string) ([]types.Finding, error) {
 	var findings []types.Finding
 
 	// Reuse initial 64KB scanner buffers across files to reduce GC pressure.
@@ -54,7 +71,7 @@ func scanLines(ctx context.Context, eng *detector.Engine, s *bufio.Scanner, file
 		line := s.Text()
 
 		// 1. Signature-based detection.
-		for _, sig := range eng.Signatures {
+		for _, sig := range sc.engine.Signatures {
 			if !sig.Regex.MatchString(line) {
 				continue
 			}
@@ -83,7 +100,7 @@ func scanLines(ctx context.Context, eng *detector.Engine, s *bufio.Scanner, file
 		}
 
 		// 3. Entropy-based detection.
-		for _, match := range detector.FindHighEntropy(line) {
+		for _, match := range detector.FindHighEntropyWithThreshold(line, sc.entropyThreshold) {
 			findings = append(findings, types.Finding{
 				File:    filePath,
 				Line:    lineNum,
@@ -105,17 +122,35 @@ func scanLines(ctx context.Context, eng *detector.Engine, s *bufio.Scanner, file
 }
 
 // ScanFile scans a file on disk and returns any detected findings.
-func ScanFile(ctx context.Context, eng *detector.Engine, filePath, commit, message string) ([]types.Finding, error) {
+func (sc *Scanner) ScanFile(ctx context.Context, filePath, commit, message string) ([]types.Finding, error) {
 	file, err := os.Open(filePath)
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", filePath, err)
 	}
 	defer file.Close()
 
-	return scanLines(ctx, eng, bufio.NewScanner(file), filePath, commit, message)
+	return sc.scanLines(ctx, bufio.NewScanner(file), filePath, commit, message)
 }
 
 // ScanContent scans in-memory content (used for git history trees where files are not checked out).
+func (sc *Scanner) ScanContent(ctx context.Context, content, virtualPath, commit, message string) ([]types.Finding, error) {
+	return sc.scanLines(ctx, bufio.NewScanner(strings.NewReader(content)), virtualPath, commit, message)
+}
+
+// ScanFile scans a file on disk using the default entropy threshold.
+func ScanFile(ctx context.Context, eng *detector.Engine, filePath, commit, message string) ([]types.Finding, error) {
+	sc, err := New(eng, detector.DefaultEntropyThreshold)
+	if err != nil {
+		return nil, err
+	}
+	return sc.ScanFile(ctx, filePath, commit, message)
+}
+
+// ScanContent scans in-memory content using the default entropy threshold.
 func ScanContent(ctx context.Context, eng *detector.Engine, content, virtualPath, commit, message string) ([]types.Finding, error) {
-	return scanLines(ctx, eng, bufio.NewScanner(strings.NewReader(content)), virtualPath, commit, message)
+	sc, err := New(eng, detector.DefaultEntropyThreshold)
+	if err != nil {
+		return nil, err
+	}
+	return sc.ScanContent(ctx, content, virtualPath, commit, message)
 }

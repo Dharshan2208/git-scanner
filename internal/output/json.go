@@ -3,7 +3,6 @@ package output
 import (
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/Dharshan2208/git-scanner/internal/metrics"
@@ -49,6 +48,7 @@ func WriteJSON(findings []types.Finding, basePath, outputPath string, m *metrics
 		Metrics       *ScanMetricsJSON `json:"metrics,omitempty"`
 		Findings      []ReportFinding  `json:"findings"`
 	}{
+		Repository:    basePath,
 		ScanTime:      getCurrentTime(),
 		TotalFindings: len(findings),
 		Sanitized:     true, // Indicates that secret values have been redacted
@@ -84,10 +84,7 @@ func WriteJSON(findings []types.Finding, basePath, outputPath string, m *metrics
 	}
 
 	for i, f := range findings {
-		relPath, err := filepath.Rel(basePath, f.File)
-		if err != nil {
-			relPath = f.File
-		}
+		relPath := relativePath(basePath, f.File)
 
 		// Sanitize secret for safe display
 		sanitizedMatch := utils.SanitizeSecret(f.Match)

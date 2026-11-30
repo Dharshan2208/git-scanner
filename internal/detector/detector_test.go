@@ -174,4 +174,8 @@ func TestFindHighEntropy_AndCalculateEntropy(t *testing.T) {
 			}
 		})
 	}
+
+	if got := FindHighEntropyWithThreshold(`const s = "`+highEntropyToken+`"`, 7.9); len(got) != 0 {
+		t.Errorf("expected 0 matches at threshold 7.9, got %v", got)
+	}
 }

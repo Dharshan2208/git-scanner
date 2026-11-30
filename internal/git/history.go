@@ -52,9 +52,17 @@ func collectCommits(ctx context.Context, repoPath string) ([]*object.Commit, err
 	return commits, nil
 }
 
-// ScanHistoryParallel scans every commit in the repository in parallel using the
-// provided CommitScanner and returns all findings across all commits.
+// ScanHistoryParallel scans every commit in the repository in parallel using NumCPU workers.
 func ScanHistoryParallel(ctx context.Context, repoPath string, scanner CommitScanner) ([]types.Finding, error) {
+	return ScanHistoryParallelWithWorkers(ctx, repoPath, 0, scanner)
+}
+
+// ScanHistoryParallelWithWorkers scans every commit in the repository in parallel using numWorkers.
+func ScanHistoryParallelWithWorkers(ctx context.Context, repoPath string, numWorkers int, scanner CommitScanner) ([]types.Finding, error) {
+	if numWorkers <= 0 {
+		numWorkers = runtime.NumCPU()
+	}
+
 	commits, err := collectCommits(ctx, repoPath)
 	if err != nil {
 		return nil, err
@@ -100,7 +108,6 @@ func ScanHistoryParallel(ctx context.Context, repoPath string, scanner CommitSca
 	taskChan := make(chan scanTask, len(tasks))
 	var wg sync.WaitGroup
 
-	numWorkers := runtime.NumCPU()
 	for w := 0; w < numWorkers; w++ {
 		wg.Add(1)
 		go func() {

@@ -4,13 +4,46 @@ import (
 	"strings"
 )
 
+var commonPrefixes = []string{
+	"sk-proj-",
+	"sk-ant-api03-",
+	"sk-",
+	"ghp_",
+	"gho_",
+	"github_pat_",
+	"glpat-",
+	"xoxb-",
+	"xoxp-",
+	"xoxa-",
+	"xoxr-",
+	"xoxs-",
+	"eyJ", // JWT prefix
+	"AKIA",
+	"ASIA",
+	"dop_v1_",
+	"whsec_",
+	"sk_live_",
+	"sk_test_",
+	"rk_live_",
+	"rk_test_",
+	"hf_",
+	"gsk_",
+	"tvly-",
+	"xai-",
+	"AIza",
+	"GOCSPX-",
+	"ya29.",
+	"PMAK-",
+	"----",
+}
+
+// SanitizeSecret redacts the middle portion of a secret while preserving
+// recognizable provider prefixes when present.
 func SanitizeSecret(secret string) string {
-	// Handle empty or very short strings
 	if len(secret) <= 8 {
 		return strings.Repeat("*", len(secret))
 	}
 
-	// Keep first 4 and last 4 characters visible
 	keepVisible := 4
 	if len(secret) < 10 {
 		keepVisible = 2
@@ -20,105 +53,28 @@ func SanitizeSecret(secret string) string {
 		return strings.Repeat("*", len(secret))
 	}
 
-	// Detect if it's a multiline secret (like PEM certificates)
-	if strings.Contains(secret, "\n") {
-		return SanitizeMultilineSecret(secret)
-	}
-
-	// Detect common prefixes for better display
 	prefix := detectPrefix(secret)
 	prefixLen := len(prefix)
 
-	// Skip prefix when taking visible characters
-	// But ensure we have enough content after the prefix
 	remainingAfterPrefix := len(secret) - prefixLen
 	minContent := keepVisible*2 + 3 // visible start + ... + visible end
 
 	if remainingAfterPrefix < minContent {
-		// Not enough content after prefix, just show prefix + asterisks
 		return prefix + strings.Repeat("*", 4)
 	}
 
-	// Take visible characters AFTER the prefix
 	visibleStart := secret[prefixLen : prefixLen+keepVisible]
 	visibleEnd := secret[len(secret)-keepVisible:]
 
 	return prefix + visibleStart + "..." + visibleEnd
 }
 
-// detectPrefix identifies common secret prefixes and returns them separately
+// detectPrefix identifies common secret prefixes and returns them separately.
 func detectPrefix(secret string) string {
-	commonPrefixes := []string{
-		"sk-proj-",
-		"sk-ant-api03-",
-		"sk-",
-		"ghp_",
-		"gho_",
-		"github_pat_",
-		"glpat-",
-		"xoxb-",
-		"xoxp-",
-		"xoxa-",
-		"xoxr-",
-		"xoxs-",
-		"eyJ", // JWT prefix
-		"AKIA",
-		"ASIA",
-		"dop_v1_",
-		"pat",
-		"whsec_",
-		"sk_live_",
-		"sk_test_",
-		"rk_live_",
-		"rk_test_",
-		"hf_",
-		"gsk_",
-		"tvly-",
-		"xai-",
-		"AIza",
-		"GOCSPX-",
-		"ya29.",
-		"PMAK-",
-		"----",
-	}
-
 	for _, prefix := range commonPrefixes {
 		if strings.HasPrefix(secret, prefix) {
 			return prefix
 		}
 	}
-
 	return ""
-}
-
-func SanitizeMultilineSecret(secret string) string {
-	lines := strings.Split(secret, "\n")
-	if len(lines) <= 2 {
-		return strings.Repeat("*", 20) + " (multiline)"
-	}
-
-	// Keep first and last line header, redact content
-	var result []string
-	for i, line := range lines {
-		if i == 0 {
-			// Keep first line (header)
-			if len(line) > 20 {
-				result = append(result, line[:20]+"...")
-			} else {
-				result = append(result, line)
-			}
-		} else if i == len(lines)-1 {
-			// Keep last line (footer)
-			if len(line) > 20 {
-				result = append(result, "..."+line[len(line)-20:])
-			} else {
-				result = append(result, line)
-			}
-		} else {
-			// Redact middle lines
-			result = append(result, "    *****")
-		}
-	}
-
-	return strings.Join(result, "\n")
 }

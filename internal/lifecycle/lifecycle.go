@@ -17,17 +17,36 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/object"
 )
 
+// HistoryOptions configures parallel history scanning and file filtering.
+type HistoryOptions struct {
+	Scanner *scanner.Scanner
+	Filter  walker.Filter
+	Workers int
+}
+
+// CommitTreeScanner scans commit trees using a configured scanner and file filter.
 type CommitTreeScanner struct {
 	BasePath string
 	Engine   *detector.Engine
+	Scanner  *scanner.Scanner
+	Filter   walker.Filter
 	Metrics  *metrics.ScanMetrics // optional; records file/bytes counters
 }
 
 // ScanCommit scans every file in the given commit tree and returns findings.
 func (s *CommitTreeScanner) ScanCommit(ctx context.Context, info git.CommitInfo, tree *object.Tree) []types.Finding {
-	jobs, err := walker.CollectJobsFromTree(ctx, tree, s.BasePath)
+	jobs, err := walker.CollectJobsFromTreeWithFilter(ctx, tree, s.BasePath, s.Filter)
 	if err != nil {
 		return nil
+	}
+
+	sc := s.Scanner
+	if sc == nil {
+		var err error
+		sc, err = scanner.New(s.Engine, detector.DefaultEntropyThreshold)
+		if err != nil {
+			return nil
+		}
 	}
 
 	if s.Metrics != nil {
@@ -40,7 +59,7 @@ func (s *CommitTreeScanner) ScanCommit(ctx context.Context, info git.CommitInfo,
 			s.Metrics.Inc(metrics.FilesScanned)
 			s.Metrics.AddBytes(int64(len(job.Content)))
 		}
-		results, scanErr := scanner.ScanContent(ctx, s.Engine, job.Content, job.FilePath, info.Hash, info.Message)
+		results, scanErr := sc.ScanContent(ctx, job.Content, job.FilePath, info.Hash, info.Message)
 		if scanErr != nil && ctx.Err() != nil {
 			return findings
 		}
@@ -49,18 +68,28 @@ func (s *CommitTreeScanner) ScanCommit(ctx context.Context, info git.CommitInfo,
 	return findings
 }
 
-// RunParallelHistoryScan performs a full parallel git history scan on the
-// repository at repoPath, then enriches findings with lifecycle tracking.
-// Returns the enriched findings or an error.
-// If m is non-nil it records phase timings and scan counters.
+// RunParallelHistoryScan performs a full parallel git history scan using default filter and NumCPU workers.
 func RunParallelHistoryScan(ctx context.Context, repoPath string, eng *detector.Engine, m *metrics.ScanMetrics) ([]types.Finding, error) {
-	if eng == nil {
-		return nil, fmt.Errorf("detector engine is nil")
+	sc, err := scanner.New(eng, detector.DefaultEntropyThreshold)
+	if err != nil {
+		return nil, err
+	}
+	return RunParallelHistoryScanWithOptions(ctx, repoPath, HistoryOptions{
+		Scanner: sc,
+		Filter:  walker.DefaultFilter(),
+	}, m)
+}
+
+// RunParallelHistoryScanWithOptions performs a full parallel git history scan with custom options.
+func RunParallelHistoryScanWithOptions(ctx context.Context, repoPath string, opts HistoryOptions, m *metrics.ScanMetrics) ([]types.Finding, error) {
+	if opts.Scanner == nil {
+		return nil, fmt.Errorf("scanner is nil")
 	}
 
 	treeScanner := &CommitTreeScanner{
 		BasePath: repoPath,
-		Engine:   eng,
+		Scanner:  opts.Scanner,
+		Filter:   opts.Filter,
 		Metrics:  m,
 	}
 
@@ -68,7 +97,7 @@ func RunParallelHistoryScan(ctx context.Context, repoPath string, eng *detector.
 		m.StartPhase(metrics.PhaseHistory)
 	}
 
-	findings, err := git.ScanHistoryParallel(ctx, repoPath, treeScanner)
+	findings, err := git.ScanHistoryParallelWithWorkers(ctx, repoPath, opts.Workers, treeScanner)
 	if err != nil {
 		return nil, fmt.Errorf("parallel history scan failed: %w", err)
 	}
@@ -86,12 +115,9 @@ func RunParallelHistoryScan(ctx context.Context, repoPath string, eng *detector.
 	return enriched, nil
 }
 
-// BuildLifecycle processes findings in commit order (oldest → newest) to
+// BuildLifecycle processes findings in commit order (oldest -> newest) to
 // determine each secret's lifecycle: when it was introduced, removed, how
 // many commits it was exposed in, and whether it still exists in HEAD.
-//
-// It returns a new slice of findings enriched with lifecycle metadata.
-// If m is non-nil it records findings-by-type breakdown.
 func BuildLifecycle(ctx context.Context, findings []types.Finding, repoPath string, m *metrics.ScanMetrics) []types.Finding {
 	type lifecycle struct {
 		IntroducedCommit string
@@ -124,17 +150,13 @@ func BuildLifecycle(ctx context.Context, findings []types.Finding, repoPath stri
 		return fmt.Sprintf("Exposed for %d %s", exposureCommits, commitWord)
 	}
 
-	// Group findings by commit
 	commitsByHash := make(map[string][]types.Finding)
 	for _, f := range findings {
 		commitsByHash[f.Commit] = append(commitsByHash[f.Commit], f)
 	}
 
-	// Get commit order (oldest → newest)
 	commitOrder, _ := git.GetCommitOrder(ctx, repoPath)
 
-	// Sort all repository commit hashes by order index (oldest -> newest)
-	// so commits with zero findings still mark prior secrets as removed.
 	var orderedCommits []commitEntry
 	if len(commitOrder) > 0 {
 		orderedCommits = make([]commitEntry, 0, len(commitOrder))
@@ -149,12 +171,10 @@ func BuildLifecycle(ctx context.Context, findings []types.Finding, repoPath stri
 	}
 	sortCommitsByOrder(orderedCommits)
 
-	// Process commits oldest → newest to build lifecycle state machine
 	lifecycles := make(map[string]*lifecycle)
 	activeKeys := make(map[string]struct{})
 
 	for _, co := range orderedCommits {
-		// Check for cancellation during lifecycle processing.
 		if err := ctx.Err(); err != nil {
 			break
 		}
@@ -166,7 +186,6 @@ func BuildLifecycle(ctx context.Context, findings []types.Finding, repoPath stri
 			presentKeys[secretKey(f)] = struct{}{}
 		}
 
-		// Mark removals: secrets that existed in previous commit but not in this one
 		for key := range activeKeys {
 			if _, ok := presentKeys[key]; ok {
 				continue
@@ -178,7 +197,6 @@ func BuildLifecycle(ctx context.Context, findings []types.Finding, repoPath stri
 			delete(activeKeys, key)
 		}
 
-		// Mark introductions and count exposures
 		for key := range presentKeys {
 			lc, ok := lifecycles[key]
 			if !ok {
@@ -191,12 +209,11 @@ func BuildLifecycle(ctx context.Context, findings []types.Finding, repoPath stri
 		}
 	}
 
-	// Enrich findings with lifecycle info (deduplicated)
 	var enriched []types.Finding
 	seen := make(map[string]bool)
 
 	for _, f := range findings {
-		key := f.File + "|" + fmt.Sprintf("%d", f.Line) + "|" + f.Type + "|" + f.Match
+		key := f.DedupKey()
 		if seen[key] {
 			continue
 		}
@@ -228,7 +245,6 @@ func BuildLifecycle(ctx context.Context, findings []types.Finding, repoPath stri
 	return enriched
 }
 
-// commitEntry pairs a commit hash with its order index for sorting.
 type commitEntry struct {
 	hash  string
 	order int

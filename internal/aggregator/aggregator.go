@@ -3,7 +3,6 @@ package aggregator
 import (
 	"context"
 	"sort"
-	"strconv"
 
 	"github.com/Dharshan2208/git-scanner/internal/metrics"
 	"github.com/Dharshan2208/git-scanner/internal/types"
@@ -18,7 +17,6 @@ func Aggregate(ctx context.Context, results <-chan types.Finding, m *metrics.Sca
 	for {
 		select {
 		case <-ctx.Done():
-			// Return partial results on cancellation.
 			SortFindings(final)
 			return final
 		case res, ok := <-results:
@@ -26,7 +24,7 @@ func Aggregate(ctx context.Context, results <-chan types.Finding, m *metrics.Sca
 				SortFindings(final)
 				return final
 			}
-			key := res.File + "|" + strconv.Itoa(res.Line) + "|" + res.Type + "|" + res.Match
+			key := res.DedupKey()
 			if !seen[key] {
 				seen[key] = true
 				final = append(final, res)

@@ -2,6 +2,7 @@ package output
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/Dharshan2208/git-scanner/internal/metrics"
@@ -41,4 +42,15 @@ func SaveReport(findings []types.Finding, basePath, outputPath, format string, m
 	default:
 		return fmt.Errorf("unknown format %q: supported formats are markdown, json", format)
 	}
+}
+
+func relativePath(basePath, filePath string) string {
+	if basePath == "" {
+		return filePath
+	}
+	relPath, err := filepath.Rel(basePath, filePath)
+	if err != nil {
+		return filePath
+	}
+	return relPath
 }
