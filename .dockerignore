@@ -1,0 +1,12 @@
+.git/
+.github/
+temp/
+fixes.md
+report.md
+report.json
+*-report.*
+coverage.out
+*.test
+.env
+.env.*
+git-scanner

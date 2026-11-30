@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"sync"
@@ -132,9 +133,14 @@ func (sc *Scanner) ScanFile(ctx context.Context, filePath, commit, message strin
 	return sc.scanLines(ctx, bufio.NewScanner(file), filePath, commit, message)
 }
 
-// ScanContent scans in-memory content (used for git history trees where files are not checked out).
+// ScanReader streams lines from r without buffering the entire file into a string.
+func (sc *Scanner) ScanReader(ctx context.Context, r io.Reader, virtualPath, commit, message string) ([]types.Finding, error) {
+	return sc.scanLines(ctx, bufio.NewScanner(r), virtualPath, commit, message)
+}
+
+// ScanContent scans in-memory content.
 func (sc *Scanner) ScanContent(ctx context.Context, content, virtualPath, commit, message string) ([]types.Finding, error) {
-	return sc.scanLines(ctx, bufio.NewScanner(strings.NewReader(content)), virtualPath, commit, message)
+	return sc.ScanReader(ctx, strings.NewReader(content), virtualPath, commit, message)
 }
 
 // ScanFile scans a file on disk using the default entropy threshold.

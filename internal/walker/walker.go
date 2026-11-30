@@ -126,28 +126,39 @@ func CollectJobsFromTreeWithFilter(ctx context.Context, tree *object.Tree, baseP
 	return jobs, err
 }
 
-func createJobFromGitFile(f *object.File, basePath string, filter Filter) (worker.Job, bool) {
+// ShouldScanGitFile reports whether a git object.File passes directory, filename,
+// extension, exclude-pattern, and size filters without reading its blob contents.
+func ShouldScanGitFile(f *object.File, filter Filter) bool {
+	if f == nil {
+		return false
+	}
+	filter = filter.normalized()
+
 	for _, part := range strings.Split(f.Name, "/") {
 		if filter.SkipDirs[part] {
-			return worker.Job{}, false
+			return false
 		}
 	}
 
 	if config.ShouldExclude(f.Name, filter.ExcludePatterns) {
-		return worker.Job{}, false
+		return false
 	}
 
 	baseName := filepath.Base(f.Name)
 	if filter.SkipFiles[baseName] {
-		return worker.Job{}, false
+		return false
 	}
 
 	ext := strings.ToLower(filepath.Ext(f.Name))
 	if !filter.Extensions[ext] {
-		return worker.Job{}, false
+		return false
 	}
 
-	if f.Size > 500*1024 {
+	return f.Size <= 500*1024
+}
+
+func createJobFromGitFile(f *object.File, basePath string, filter Filter) (worker.Job, bool) {
+	if !ShouldScanGitFile(f, filter) {
 		return worker.Job{}, false
 	}
 

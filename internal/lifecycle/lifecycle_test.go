@@ -96,11 +96,13 @@ func TestRunParallelHistoryScan_TracksRemovalInCleanCommit(t *testing.T) {
 		t.Fatalf("expected GitHub Classic PAT finding, got %+v", findings)
 	}
 
-	// Commit 1: app.go (secretContent)
-	// Commit 2: app.go (secretContent) — README.md is skipped by ValidExt
-	// Commit 3: app.go (cleanAppContent)
-	wantBytes := int64(2*len(secretContent) + len(cleanAppContent))
+	// Diff-based streaming scanner only scans app.go in commit 1 and commit 3;
+	// commit 2 only changed README.md (filtered out) and did not re-scan app.go.
+	wantBytes := int64(len(secretContent) + len(cleanAppContent))
 	if gotBytes := m.Get(metrics.BytesScanned); gotBytes != wantBytes {
 		t.Errorf("BytesScanned = %d, want %d", gotBytes, wantBytes)
+	}
+	if gotFiles := m.Get(metrics.FilesScanned); gotFiles != 2 {
+		t.Errorf("FilesScanned = %d, want 2 changed scannable blobs", gotFiles)
 	}
 }

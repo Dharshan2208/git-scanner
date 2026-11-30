@@ -113,7 +113,13 @@ go run . scan --local .
 | `--repo <url>` | `""` | Remote Git URL (`https://`, `http://`, `git@`, `ssh://`) cloned into `os.TempDir()` and cleaned up after scan. |
 | `--output <file>` | `""` | File path to save a report (`0600` permissions; console only when omitted). |
 | `--format <fmt>` | `markdown` | Report format when `--output` is set: `markdown` (`md`) or `json`. |
-| `--history` | `false` | Scan all Git commits in parallel and attach lifecycle metadata (disables shallow clone for `--repo`). |
+| `--history` | `false` | Scan Git commit diffs in topological order and attach lifecycle metadata (disables shallow clone for `--repo`). |
+| `--signatures <file>` | `""` | Path to a custom signatures JSON file overriding embedded rules. |
+| `--exclude <pattern>` | `[]` | Glob or path pattern to exclude (repeatable; combined with `.gitscannerignore`). |
+| `--ext <list>` | *(defaults)* | File extensions to scan (comma-separated or repeatable, e.g. `.go,.py,.tf`). |
+| `--workers <n>` | `NumCPU` | Number of concurrent worker goroutines. |
+| `--entropy-threshold <f>` | `5.0` | Shannon entropy cutoff (`0`–`8`) for high-entropy detection. |
+| `--fail-on-findings` | `false` | Exit with non-zero status when any secrets are detected (useful in CI). |
 | `SSH_AUTH_SOCK` *(env)* | *(system)* | Used implicitly by `go-git` / `ssh-agent` when cloning private `git@`/`ssh://` repositories. |
 
 ## Usage Examples
@@ -131,34 +137,43 @@ go run . scan --local .
 
 ### Default Scanning Scope
 
-- **Included extensions**: `.go`, `.js`, `.ts`, `.py`, `.env`, `.json`, `.yaml`, `.yml`, `.txt`, `.c`
-- **Skipped directories**: `.git`, `node_modules`, `vendor`, `dist`, `build`
+- **Included extensions**: `.go`, `.js`, `.jsx`, `.ts`, `.tsx`, `.py`, `.rb`, `.php`, `.java`, `.rs`, `.c`, `.sh`, `.bash`, `.zsh`, `.ps1`, `.env`, `.json`, `.yaml`, `.yml`, `.toml`, `.ini`, `.cfg`, `.conf`, `.properties`, `.xml`, `.sql`, `.tf`, `.tfvars`, `.pem`, `.key`, `.txt` (overridable via `--ext`)
+- **Skipped directories**: `.git`, `node_modules`, `vendor`, `dist`, `build`, `temp`, `.venv`, `venv`, `__pycache__`, `target`, `.next`
 - **Skipped filenames**: `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `go.sum`, `composer.lock`, `.DS_Store`
+- **Custom ignores**: Patterns from `.gitscannerignore` (if present in target root) and `--exclude`
 - **Size caps**: Files larger than `500 KB` are skipped in `--history` mode; single lines above `1 MB` return `bufio.ErrTooLong`.
 
 ## Project Structure
 
 ```text
 .
-├── .github/workflows/       # GitHub Actions CI workflow
+├── .github/
+│   ├── ISSUE_TEMPLATE/      # Bug report and feature request templates
+│   ├── PULL_REQUEST_TEMPLATE.md
+│   └── workflows/           # GitHub Actions CI workflow
 ├── cmd/                     # Cobra CLI root and scan command
 ├── internal/
 │   ├── aggregator/          # Finding deduplication and sorting
+│   ├── config/              # CLI/scan configuration and .gitscannerignore matching
 │   ├── detector/            # Embedded sign.json, Engine loader, keyword & entropy detectors
 │   ├── engine/              # Unified scan pipeline orchestrator
-│   ├── git/                 # Parallel commit traversal via go-git
-│   ├── lifecycle/           # History tree scanner and exposure state machine
+│   ├── git/                 # Topological commit ordering and parent-diff traversal via go-git
+│   ├── lifecycle/           # Streaming diff scanner and exposure state machine
 │   ├── metrics/             # Thread-safe phase timings, counters, and summary formatter
 │   ├── output/              # Console, Markdown, and JSON reporters
 │   ├── repo/                # Local path validation and context-aware remote cloning
-│   ├── scanner/             # Buffered line-by-line scanner with pooled buffers
+│   ├── scanner/             # Buffered line/stream scanner with pooled buffers
 │   ├── types/               # Shared Finding struct
 │   ├── utils/               # Secret redaction and hash truncation helpers
 │   ├── walker/              # Filesystem and git-tree file filters
 │   └── worker/              # Concurrent file scanning worker pool
 ├── tests/
 │   └── benchmark_test.go    # Synthetic pipeline tests, leak check, OSS benchmarks
+├── .env.example
+├── .pre-commit-config.yaml
+├── CHANGELOG.md
 ├── CONTRIBUTING.md
+├── Dockerfile
 ├── LICENSE                  # GNU AGPL-3.0
 ├── Makefile
 ├── README.md
@@ -189,9 +204,9 @@ make bench
 
 ## Roadmap
 
-- [ ] Scan parent-commit diffs via streaming readers in `--history` mode instead of full commit trees.
-- [ ] Add custom signature files (`--signatures`), `.gitscannerignore` / `--exclude`, configurable extensions, and `--fail-on-findings` exit codes for CI.
-- [ ] Add `Dockerfile`, `.pre-commit-config.yaml`, `CHANGELOG.md`, and issue/PR templates.
+- [ ] Emit SARIF output format for GitHub Code Scanning integration.
+- [ ] Add multi-parent merge diff edge-case handling and branch-scoped `HEAD` lifecycle filtering.
+- [ ] Support config file (`git-scanner.yaml`) loading alongside CLI flags.
 
 ## Contributing
 

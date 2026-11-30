@@ -10,12 +10,13 @@ import (
 
 	"github.com/Dharshan2208/git-scanner/internal/types"
 	gogit "github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
 )
 
 type fakeCommitScanner struct{}
 
-func (f *fakeCommitScanner) ScanCommit(_ context.Context, info CommitInfo, tree *object.Tree) []types.Finding {
+func (f *fakeCommitScanner) ScanCommit(_ context.Context, _ CommitInfo, tree *object.Tree) []types.Finding {
 	var out []types.Finding
 	_ = tree.Files().ForEach(func(file *object.File) error {
 		out = append(out, types.Finding{
@@ -25,6 +26,20 @@ func (f *fakeCommitScanner) ScanCommit(_ context.Context, info CommitInfo, tree 
 		})
 		return nil
 	})
+	return out
+}
+
+type fakeDiffScanner struct{}
+
+func (f *fakeDiffScanner) ScanChangedFiles(_ context.Context, _ CommitInfo, files []*object.File) []types.Finding {
+	var out []types.Finding
+	for _, file := range files {
+		out = append(out, types.Finding{
+			File: file.Name,
+			Line: 1,
+			Type: "DiffRule",
+		})
+	}
 	return out
 }
 
@@ -94,9 +109,42 @@ func TestGetCommitOrder_AndScanHistoryParallel(t *testing.T) {
 		}
 	}
 
+	diffResults, err := ScanHistoryDiffs(context.Background(), dir, 2, &fakeDiffScanner{})
+	if err != nil {
+		t.Fatalf("ScanHistoryDiffs: %v", err)
+	}
+	if len(diffResults) != 3 {
+		t.Fatalf("got %d diff results, want 3", len(diffResults))
+	}
+
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if _, err := ScanHistoryParallel(ctx, dir, &fakeCommitScanner{}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+}
+
+func TestTopologicalSortCommits_ParentsAlwaysPrecedeChildren(t *testing.T) {
+	// Construct a diamond DAG where child timestamps are intentionally earlier than parent
+	// to verify topological parent-before-child ordering beats raw timestamps.
+	t1 := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	t0 := t1.Add(-time.Hour) // child has earlier timestamp than parent
+
+	hRoot := plumbing.NewHash("1111111111111111111111111111111111111111")
+	hChild := plumbing.NewHash("2222222222222222222222222222222222222222")
+
+	root := &object.Commit{
+		Hash:      hRoot,
+		Committer: object.Signature{When: t1},
+	}
+	child := &object.Commit{
+		Hash:         hChild,
+		ParentHashes: []plumbing.Hash{hRoot},
+		Committer:    object.Signature{When: t0},
+	}
+
+	ordered := topologicalSortCommits([]*object.Commit{child, root})
+	if len(ordered) != 2 || ordered[0].Hash != hRoot || ordered[1].Hash != hChild {
+		t.Fatalf("expected [root, child], got [%s, %s]", ordered[0].Hash, ordered[1].Hash)
 	}
 }
