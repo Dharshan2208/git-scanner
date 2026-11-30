@@ -13,8 +13,14 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/object"
 )
 
+var testEngine *detector.Engine
+
 func TestMain(m *testing.M) {
-	detector.LoadSignatures()
+	var err error
+	testEngine, err = detector.NewEngine()
+	if err != nil {
+		panic(err)
+	}
 	os.Exit(m.Run())
 }
 
@@ -62,7 +68,7 @@ func TestRunParallelHistoryScan_TracksRemovalInCleanCommit(t *testing.T) {
 
 	m := metrics.New()
 	m.StartScan()
-	findings, err := RunParallelHistoryScan(context.Background(), dir, m)
+	findings, err := RunParallelHistoryScan(context.Background(), dir, testEngine, m)
 	if err != nil {
 		t.Fatalf("RunParallelHistoryScan failed: %v", err)
 	}

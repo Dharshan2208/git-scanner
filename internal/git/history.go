@@ -3,30 +3,20 @@ package git
 import (
 	"context"
 	"fmt"
-	"log"
 	"runtime"
 	"sync"
 
 	git "github.com/go-git/go-git/v5"
-	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
 
 	"github.com/Dharshan2208/git-scanner/internal/types"
 )
 
-// CommitInfo contains metadata about a commit
+// CommitInfo contains metadata about a commit.
 type CommitInfo struct {
 	Hash       string
 	Message    string
 	OrderIndex int // Position in history (0 = oldest, for lifecycle tracking)
-}
-
-// shortHash safely truncates a commit hash to a readable length.
-func shortHash(hash string) string {
-	if len(hash) > 8 {
-		return hash[:8]
-	}
-	return hash
 }
 
 // CommitScanner is implemented by types that know how to scan a single commit's tree.
@@ -34,9 +24,7 @@ type CommitScanner interface {
 	ScanCommit(ctx context.Context, info CommitInfo, tree *object.Tree) []types.Finding
 }
 
-// ScanHistoryParallel scans every commit in the repository in parallel using the
-// provided CommitScanner and returns all findings across all commits.
-func ScanHistoryParallel(ctx context.Context, repoPath string, scanner CommitScanner) ([]types.Finding, error) {
+func collectCommits(ctx context.Context, repoPath string) ([]*object.Commit, error) {
 	r, err := git.PlainOpen(repoPath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open repository: %w", err)
@@ -47,24 +35,31 @@ func ScanHistoryParallel(ctx context.Context, repoPath string, scanner CommitSca
 		return nil, fmt.Errorf("failed to get commit log: %w", err)
 	}
 
-	// Collect all commits (newest first from go-git)
 	var commits []*object.Commit
 	if err := iter.ForEach(func(c *object.Commit) error {
-		// Check for cancellation during iteration.
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		commits = append(commits, c)
 		return nil
 	}); err != nil {
-		// If the error is from cancellation, return partial results.
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		return nil, err
 	}
 
-	// Reverse to get oldest first for proper lifecycle tracking
+	return commits, nil
+}
+
+// ScanHistoryParallel scans every commit in the repository in parallel using the
+// provided CommitScanner and returns all findings across all commits.
+func ScanHistoryParallel(ctx context.Context, repoPath string, scanner CommitScanner) ([]types.Finding, error) {
+	commits, err := collectCommits(ctx, repoPath)
+	if err != nil {
+		return nil, err
+	}
+
 	numCommits := len(commits)
 
 	type scanTask struct {
@@ -82,7 +77,6 @@ func ScanHistoryParallel(ctx context.Context, repoPath string, scanner CommitSca
 		c := commits[i]
 		tree, err := c.Tree()
 		if err != nil {
-			log.Printf("Warning: failed to get tree for commit %s: %v", shortHash(c.Hash.String()), err)
 			continue
 		}
 
@@ -97,8 +91,6 @@ func ScanHistoryParallel(ctx context.Context, repoPath string, scanner CommitSca
 		})
 	}
 
-	log.Printf("Found %d commits, scanning in parallel with %d workers...\n", len(tasks), runtime.NumCPU())
-
 	type result struct {
 		info     CommitInfo
 		findings []types.Finding
@@ -108,16 +100,14 @@ func ScanHistoryParallel(ctx context.Context, repoPath string, scanner CommitSca
 	taskChan := make(chan scanTask, len(tasks))
 	var wg sync.WaitGroup
 
-	// Start worker pool
 	numWorkers := runtime.NumCPU()
 	for w := 0; w < numWorkers; w++ {
 		wg.Add(1)
-		go func(workerID int) {
+		go func() {
 			defer wg.Done()
 			for {
 				select {
 				case <-ctx.Done():
-					// Drain remaining tasks so the feeder goroutine doesn't block.
 					for range taskChan {
 					}
 					return
@@ -126,12 +116,7 @@ func ScanHistoryParallel(ctx context.Context, repoPath string, scanner CommitSca
 						return
 					}
 
-					fmt.Printf("[Worker %d] Scanning commit %s | %s\n",
-						workerID+1, shortHash(task.info.Hash), truncate(task.info.Message, 50))
-
 					findings := scanner.ScanCommit(ctx, task.info, task.tree)
-
-					// Stamp commit info on each finding
 					for i := range findings {
 						findings[i].Commit = task.info.Hash
 						findings[i].Message = task.info.Message
@@ -147,10 +132,9 @@ func ScanHistoryParallel(ctx context.Context, repoPath string, scanner CommitSca
 					}
 				}
 			}
-		}(w)
+		}()
 	}
 
-	// Feed tasks to workers (non-blocking, respects cancellation)
 	go func() {
 		for _, task := range tasks {
 			select {
@@ -163,13 +147,11 @@ func ScanHistoryParallel(ctx context.Context, repoPath string, scanner CommitSca
 		close(taskChan)
 	}()
 
-	// Close results when all workers are done
 	go func() {
 		wg.Wait()
 		close(resultsChan)
 	}()
 
-	// Collect all results
 	var allFindings []types.Finding
 	for {
 		select {
@@ -177,7 +159,6 @@ func ScanHistoryParallel(ctx context.Context, repoPath string, scanner CommitSca
 			return allFindings, ctx.Err()
 		case res, ok := <-resultsChan:
 			if !ok {
-				log.Printf("Parallel scan complete: %d total findings from %d commits\n", len(allFindings), len(tasks))
 				return allFindings, nil
 			}
 			allFindings = append(allFindings, res.findings...)
@@ -187,31 +168,12 @@ func ScanHistoryParallel(ctx context.Context, repoPath string, scanner CommitSca
 
 // GetCommitOrder returns a map of commit hash to order index (oldest = 0).
 func GetCommitOrder(ctx context.Context, repoPath string) (map[string]int, error) {
-	r, err := git.PlainOpen(repoPath)
+	commits, err := collectCommits(ctx, repoPath)
 	if err != nil {
-		return nil, fmt.Errorf("failed to open repository: %w", err)
-	}
-
-	iter, err := r.Log(&git.LogOptions{All: true})
-	if err != nil {
-		return nil, fmt.Errorf("failed to get commit log: %w", err)
-	}
-
-	var commits []*object.Commit
-	if err := iter.ForEach(func(c *object.Commit) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		commits = append(commits, c)
-		return nil
-	}); err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
 		return nil, err
 	}
 
-	orderMap := make(map[string]int)
+	orderMap := make(map[string]int, len(commits))
 	numCommits := len(commits)
 
 	for i := len(commits) - 1; i >= 0; i-- {
@@ -222,36 +184,4 @@ func GetCommitOrder(ctx context.Context, repoPath string) (map[string]int, error
 	}
 
 	return orderMap, nil
-}
-
-// GetCommitInfo returns detailed info for a specific commit hash.
-func GetCommitInfo(ctx context.Context, repoPath, commitHash string) (*CommitInfo, error) {
-	r, err := git.PlainOpen(repoPath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to open repository: %w", err)
-	}
-
-	hash := plumbing.NewHash(commitHash)
-	commit, err := r.CommitObject(hash)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get commit %s: %w", shortHash(commitHash), err)
-	}
-
-	orderMap, err := GetCommitOrder(ctx, repoPath)
-	if err != nil {
-		return nil, err
-	}
-
-	return &CommitInfo{
-		Hash:       commit.Hash.String(),
-		Message:    commit.Message,
-		OrderIndex: orderMap[commit.Hash.String()],
-	}, nil
-}
-
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n] + "..."
 }

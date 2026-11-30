@@ -12,8 +12,14 @@ import (
 	"github.com/Dharshan2208/git-scanner/internal/detector"
 )
 
+var testEngine *detector.Engine
+
 func TestMain(m *testing.M) {
-	detector.LoadSignatures()
+	var err error
+	testEngine, err = detector.NewEngine()
+	if err != nil {
+		panic(err)
+	}
 	os.Exit(m.Run())
 }
 
@@ -46,7 +52,7 @@ func TestScanContent_ExtractsMatchedSecretNotFullLine(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			findings, err := ScanContent(context.Background(), tc.line, "config.go", "", "")
+			findings, err := ScanContent(context.Background(), testEngine, tc.line, "config.go", "", "")
 			if err != nil {
 				t.Fatalf("ScanContent returned unexpected error: %v", err)
 			}
@@ -72,7 +78,7 @@ func TestScanContent_ExtractsMatchedSecretNotFullLine(t *testing.T) {
 
 func TestScanFile_Errors(t *testing.T) {
 	t.Run("missing file returns error", func(t *testing.T) {
-		_, err := ScanFile(context.Background(), filepath.Join(t.TempDir(), "does-not-exist.go"), "", "")
+		_, err := ScanFile(context.Background(), testEngine, filepath.Join(t.TempDir(), "does-not-exist.go"), "", "")
 		if err == nil {
 			t.Fatal("expected error for missing file, got nil")
 		}
@@ -85,7 +91,7 @@ func TestScanFile_Errors(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		_, err := ScanFile(context.Background(), p, "", "")
+		_, err := ScanFile(context.Background(), testEngine, p, "", "")
 		if !errors.Is(err, bufio.ErrTooLong) {
 			t.Fatalf("expected bufio.ErrTooLong, got %v", err)
 		}

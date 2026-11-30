@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"context"
-	"os"
 
 	"github.com/spf13/cobra"
 )
@@ -10,16 +9,14 @@ import (
 var rootCmd = newRootCmd()
 
 func newRootCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "git-scanner",
-		Short: "A fast concurrent repo scanner for secrets and APIs",
+	root := &cobra.Command{
+		Use:           "git-scanner",
+		Short:         "A fast concurrent repo scanner for secrets and APIs",
+		SilenceUsage:  true,
+		SilenceErrors: true,
 	}
-}
-
-func Execute() {
-	if err := rootCmd.Execute(); err != nil {
-		os.Exit(1)
-	}
+	root.AddCommand(newScanCmd())
+	return root
 }
 
 // ExecuteContext runs the CLI with the given context, propagating it to commands.
@@ -27,8 +24,7 @@ func ExecuteContext(ctx context.Context) error {
 	return rootCmd.ExecuteContext(ctx)
 }
 
-// RunWithContext is an adapter for cobra's RunE that extracts context from
-// the command and provides typed error returns instead of log.Fatal.
+// RunWithContext adapts a context-aware handler for Cobra's RunE.
 func RunWithContext(fn func(ctx context.Context, cmd *cobra.Command, args []string) error) func(cmd *cobra.Command, args []string) error {
 	return func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()

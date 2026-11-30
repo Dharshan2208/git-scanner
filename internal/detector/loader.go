@@ -3,7 +3,7 @@ package detector
 import (
 	"embed"
 	"encoding/json"
-	"log"
+	"fmt"
 	"regexp"
 )
 
@@ -15,18 +15,22 @@ type rawSignature struct {
 	Pattern string `json:"pattern"`
 }
 
+// Signature pairs a human-readable rule name with its compiled regular expression.
 type Signature struct {
 	Name  string
 	Regex *regexp.Regexp
 }
 
-var Signatures []Signature
+// Engine holds compiled detection signatures loaded from embedded configuration.
+type Engine struct {
+	Signatures []Signature
+}
 
-func LoadSignatures() {
-	// Reading the embedded file
+// NewEngine loads and compiles the embedded secret signatures.
+func NewEngine() (*Engine, error) {
 	data, err := signatureFS.ReadFile("sign.json")
 	if err != nil {
-		log.Fatal("Failed to read embedded signatures:", err)
+		return nil, fmt.Errorf("read embedded signatures: %w", err)
 	}
 
 	var config struct {
@@ -34,23 +38,20 @@ func LoadSignatures() {
 	}
 
 	if err := json.Unmarshal(data, &config); err != nil {
-		log.Fatal("Failed to parse signatures JSON:", err)
+		return nil, fmt.Errorf("parse signatures JSON: %w", err)
 	}
 
-	Signatures = Signatures[:0] // Clear existing signatures if reloading
-
+	sigs := make([]Signature, 0, len(config.Signatures))
 	for _, sig := range config.Signatures {
 		re, err := regexp.Compile(sig.Pattern)
 		if err != nil {
-			log.Printf("Warning: Invalid regex in signature '%s': %v", sig.Name, err)
-			continue // Skip bad signature instead of crashing
+			return nil, fmt.Errorf("compile signature %q: %w", sig.Name, err)
 		}
-
-		Signatures = append(Signatures, Signature{
+		sigs = append(sigs, Signature{
 			Name:  sig.Name,
 			Regex: re,
 		})
 	}
 
-	log.Printf("Loaded %d signatures successfully", len(Signatures))
+	return &Engine{Signatures: sigs}, nil
 }

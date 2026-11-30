@@ -109,16 +109,8 @@
       "pattern": "\\bsbp_[a-zA-Z0-9]{40}\\b"
     },
     {
-      "name": "Supabase Anon/Service Role JWT",
-      "pattern": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9\\.[a-zA-Z0-9_-]+\\.[a-zA-Z0-9_-]+"
-    },
-    {
       "name": "Firebase Server Key",
       "pattern": "\\bAAAA[A-Za-z0-9_-]{7}:[A-Za-z0-9_-]{140}\\b"
-    },
-    {
-      "name": "Firebase Database URL",
-      "pattern": "https:\\/\\/[a-z0-9-]+\\.firebaseio\\.com"
     },
     {
       "name": "Airtable PAT",
@@ -189,16 +181,8 @@
       "pattern": "(?i)sasl\\.password\\s*[:=]\\s*[\"']?([a-zA-Z0-9+/=]{40,100})[\"']?"
     },
     {
-      "name": "Kafka SASL_SSL Configuration",
-      "pattern": "(?i)security\\.protocol\\s*[:=]\\s*[\"']?SASL_SSL"
-    },
-    {
-      "name": "Supabase Project URL",
-      "pattern": "(?i)https?://[a-z0-9-]{5,}\\.supabase\\.co"
-    },
-    {
       "name": "Supabase JWT Key",
-      "pattern": "(?i)supabase.*(key|anon|service)\\s*[:=]\\s*[\"']?(eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+)"
+      "pattern": "(?i)supabase[\\w.-]*(?:key|anon|service)[\\w.-]*\\s*[:=]\\s*[\"']?(eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+)"
     },
     {
       "name": "Supabase Key (Generic)",

@@ -30,14 +30,12 @@ func SaveReport(findings []types.Finding, basePath, outputPath, format string, m
 		if err := WriteJSON(findings, basePath, outputPath, m); err != nil {
 			return fmt.Errorf("write JSON report %q: %w", outputPath, err)
 		}
-		fmt.Printf("JSON report saved to: %s\n", outputPath)
 		return nil
 
 	case "markdown", "md", "":
 		if err := WriteMarkdown(findings, basePath, outputPath); err != nil {
 			return fmt.Errorf("write markdown report %q: %w", outputPath, err)
 		}
-		fmt.Printf("Markdown report saved to: %s\n", outputPath)
 		return nil
 
 	default:

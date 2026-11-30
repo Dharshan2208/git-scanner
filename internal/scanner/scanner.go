@@ -20,23 +20,26 @@ func extractSecretMatch(submatches []string) string {
 	return submatches[0]
 }
 
-func scanLines(ctx context.Context, s *bufio.Scanner, filePath string, commit string, message string) ([]types.Finding, error) {
+func scanLines(ctx context.Context, eng *detector.Engine, s *bufio.Scanner, filePath, commit, message string) ([]types.Finding, error) {
+	if eng == nil {
+		return nil, fmt.Errorf("detector engine is nil")
+	}
+
 	var findings []types.Finding
 
-	// default token limit is small; bump to handle long lines (minified json, JWTs, etc.)
+	// Default token limit is small; bump to handle long lines (minified JSON, JWTs, etc.).
 	s.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 
 	lineNum := 1
 	for s.Scan() {
-		// Check for cancellation between lines to avoid long-running scans of huge files.
 		if err := ctx.Err(); err != nil {
 			return findings, err
 		}
 
 		line := s.Text()
 
-		// 1.Signature based detection
-		for _, sig := range detector.Signatures {
+		// 1. Signature-based detection.
+		for _, sig := range eng.Signatures {
 			for _, match := range sig.Regex.FindAllStringSubmatch(line, -1) {
 				findings = append(findings, types.Finding{
 					File:    filePath,
@@ -49,9 +52,8 @@ func scanLines(ctx context.Context, s *bufio.Scanner, filePath string, commit st
 			}
 		}
 
-		// 2. Keyword based detection
-		keywordMatches := detector.FindKeywordBased(line)
-		for _, match := range keywordMatches {
+		// 2. Keyword-based detection.
+		for _, match := range detector.FindKeywordBased(line) {
 			findings = append(findings, types.Finding{
 				File:    filePath,
 				Line:    lineNum,
@@ -62,10 +64,8 @@ func scanLines(ctx context.Context, s *bufio.Scanner, filePath string, commit st
 			})
 		}
 
-		// 3.Entropy based detection
-		entropyMatches := detector.FindHighEntropy(line)
-
-		for _, match := range entropyMatches {
+		// 3. Entropy-based detection.
+		for _, match := range detector.FindHighEntropy(line) {
 			findings = append(findings, types.Finding{
 				File:    filePath,
 				Line:    lineNum,
@@ -87,19 +87,17 @@ func scanLines(ctx context.Context, s *bufio.Scanner, filePath string, commit st
 }
 
 // ScanFile scans a file on disk and returns any detected findings.
-func ScanFile(ctx context.Context, filePath string, commit string, message string) ([]types.Finding, error) {
+func ScanFile(ctx context.Context, eng *detector.Engine, filePath, commit, message string) ([]types.Finding, error) {
 	file, err := os.Open(filePath)
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", filePath, err)
 	}
 	defer file.Close()
 
-	s := bufio.NewScanner(file)
-	return scanLines(ctx, s, filePath, commit, message)
+	return scanLines(ctx, eng, bufio.NewScanner(file), filePath, commit, message)
 }
 
 // ScanContent scans in-memory content (used for git history trees where files are not checked out).
-func ScanContent(ctx context.Context, content string, virtualPath string, commit string, message string) ([]types.Finding, error) {
-	s := bufio.NewScanner(strings.NewReader(content))
-	return scanLines(ctx, s, virtualPath, commit, message)
+func ScanContent(ctx context.Context, eng *detector.Engine, content, virtualPath, commit, message string) ([]types.Finding, error) {
+	return scanLines(ctx, eng, bufio.NewScanner(strings.NewReader(content)), virtualPath, commit, message)
 }

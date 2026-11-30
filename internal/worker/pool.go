@@ -2,12 +2,11 @@ package worker
 
 import (
 	"context"
-	"errors"
-	"log"
 	"os"
 	"runtime"
 	"sync"
 
+	"github.com/Dharshan2208/git-scanner/internal/detector"
 	"github.com/Dharshan2208/git-scanner/internal/metrics"
 	"github.com/Dharshan2208/git-scanner/internal/scanner"
 	"github.com/Dharshan2208/git-scanner/internal/types"
@@ -24,20 +23,17 @@ type Job struct {
 
 // StartWorkerPool starts workers and returns results channel.
 // If m is non-nil it records per-file scan metrics.
-func StartWorkerPool(ctx context.Context, jobs chan Job, m *metrics.ScanMetrics) chan Finding {
+func StartWorkerPool(ctx context.Context, eng *detector.Engine, jobs <-chan Job, m *metrics.ScanMetrics) <-chan Finding {
 	results := make(chan Finding)
 	var wg sync.WaitGroup
 
-	// number of workers = CPU cores
 	numWorkers := runtime.NumCPU()
-
 	wg.Add(numWorkers)
 
 	for i := 0; i < numWorkers; i++ {
-		go worker(ctx, jobs, results, &wg, m)
+		go worker(ctx, eng, jobs, results, &wg, m)
 	}
 
-	// close results after all workers finish
 	go func() {
 		wg.Wait()
 		close(results)
@@ -47,16 +43,13 @@ func StartWorkerPool(ctx context.Context, jobs chan Job, m *metrics.ScanMetrics)
 }
 
 // worker processes files until the context is cancelled or the jobs channel is closed.
-func worker(ctx context.Context, jobs chan Job, results chan Finding, wg *sync.WaitGroup, m *metrics.ScanMetrics) {
+func worker(ctx context.Context, eng *detector.Engine, jobs <-chan Job, results chan<- Finding, wg *sync.WaitGroup, m *metrics.ScanMetrics) {
 	defer wg.Done()
 
 	for {
 		select {
 		case <-ctx.Done():
-			// Context cancelled; drain remaining jobs without processing them
-			// so the walker goroutine doesn't block.
 			for range jobs {
-				// drain
 			}
 			return
 		case job, ok := <-jobs:
@@ -73,21 +66,17 @@ func worker(ctx context.Context, jobs chan Job, results chan Finding, wg *sync.W
 				scanErr  error
 			)
 			if job.Content != "" {
-				findings, scanErr = scanner.ScanContent(ctx, job.Content, job.FilePath, job.Commit, job.Message)
+				findings, scanErr = scanner.ScanContent(ctx, eng, job.Content, job.FilePath, job.Commit, job.Message)
 				if m != nil {
 					m.AddBytes(int64(len(job.Content)))
 				}
 			} else {
-				findings, scanErr = scanner.ScanFile(ctx, job.FilePath, job.Commit, job.Message)
+				findings, scanErr = scanner.ScanFile(ctx, eng, job.FilePath, job.Commit, job.Message)
 				if scanErr == nil && m != nil {
 					if info, statErr := os.Stat(job.FilePath); statErr == nil {
 						m.AddBytes(info.Size())
 					}
 				}
-			}
-
-			if scanErr != nil && !errors.Is(scanErr, context.Canceled) && !errors.Is(scanErr, context.DeadlineExceeded) {
-				log.Printf("Warning: failed to scan %s: %v", job.FilePath, scanErr)
 			}
 
 			for _, f := range findings {

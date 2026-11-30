@@ -11,15 +11,21 @@ import (
 	"github.com/Dharshan2208/git-scanner/internal/metrics"
 )
 
+var testEngine *detector.Engine
+
 func TestMain(m *testing.M) {
-	detector.LoadSignatures()
+	var err error
+	testEngine, err = detector.NewEngine()
+	if err != nil {
+		panic(err)
+	}
 	os.Exit(m.Run())
 }
 
 func TestStartWorkerPool_NoDeadlockOnCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	jobs := make(chan Job, 10)
-	results := StartWorkerPool(ctx, jobs, nil)
+	results := StartWorkerPool(ctx, testEngine, jobs, nil)
 
 	// Send jobs that produce multiple findings so workers try to send on unbuffered results.
 	for i := 0; i < 5; i++ {
@@ -57,7 +63,7 @@ func TestStartWorkerPool_RecordsBytesScannedForFiles(t *testing.T) {
 
 	m := metrics.New()
 	jobs := make(chan Job, 1)
-	results := StartWorkerPool(context.Background(), jobs, m)
+	results := StartWorkerPool(context.Background(), testEngine, jobs, m)
 
 	jobs <- Job{FilePath: filePath}
 	close(jobs)

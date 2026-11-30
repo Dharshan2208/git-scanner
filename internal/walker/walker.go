@@ -3,7 +3,6 @@ package walker
 import (
 	"context"
 	"io/fs"
-	"log"
 	"path/filepath"
 	"strings"
 
@@ -151,7 +150,6 @@ func createJobFromGitFile(f *object.File, basePath string) (worker.Job, bool) {
 	// Get file content
 	content, err := f.Contents()
 	if err != nil {
-		log.Printf("Warning: failed to read %s: %v", f.Name, err)
 		return worker.Job{}, false
 	}
 

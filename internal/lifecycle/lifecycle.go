@@ -2,13 +2,12 @@ package lifecycle
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"log"
 	"sort"
 	"strings"
 
 	"github.com/Dharshan2208/git-scanner/internal/aggregator"
+	"github.com/Dharshan2208/git-scanner/internal/detector"
 	"github.com/Dharshan2208/git-scanner/internal/git"
 	"github.com/Dharshan2208/git-scanner/internal/metrics"
 	"github.com/Dharshan2208/git-scanner/internal/scanner"
@@ -20,6 +19,7 @@ import (
 
 type CommitTreeScanner struct {
 	BasePath string
+	Engine   *detector.Engine
 	Metrics  *metrics.ScanMetrics // optional; records file/bytes counters
 }
 
@@ -27,8 +27,6 @@ type CommitTreeScanner struct {
 func (s *CommitTreeScanner) ScanCommit(ctx context.Context, info git.CommitInfo, tree *object.Tree) []types.Finding {
 	jobs, err := walker.CollectJobsFromTree(ctx, tree, s.BasePath)
 	if err != nil {
-		log.Printf("Warning: failed to collect jobs for commit %s: %v",
-			utils.ShortHash(info.Hash, 8), err)
 		return nil
 	}
 
@@ -42,10 +40,9 @@ func (s *CommitTreeScanner) ScanCommit(ctx context.Context, info git.CommitInfo,
 			s.Metrics.Inc(metrics.FilesScanned)
 			s.Metrics.AddBytes(int64(len(job.Content)))
 		}
-		results, scanErr := scanner.ScanContent(ctx, job.Content, job.FilePath, info.Hash, info.Message)
-		if scanErr != nil && !errors.Is(scanErr, context.Canceled) && !errors.Is(scanErr, context.DeadlineExceeded) {
-			log.Printf("Warning: failed to scan %s@%s: %v",
-				job.FilePath, utils.ShortHash(info.Hash, 8), scanErr)
+		results, scanErr := scanner.ScanContent(ctx, s.Engine, job.Content, job.FilePath, info.Hash, info.Message)
+		if scanErr != nil && ctx.Err() != nil {
+			return findings
 		}
 		findings = append(findings, results...)
 	}
@@ -56,17 +53,17 @@ func (s *CommitTreeScanner) ScanCommit(ctx context.Context, info git.CommitInfo,
 // repository at repoPath, then enriches findings with lifecycle tracking.
 // Returns the enriched findings or an error.
 // If m is non-nil it records phase timings and scan counters.
-func RunParallelHistoryScan(ctx context.Context, repoPath string, m *metrics.ScanMetrics) ([]types.Finding, error) {
-	fmt.Println("Starting PARALLEL git history scan...")
-	fmt.Println("(Scanning multiple commits concurrently for faster results)")
-	fmt.Println()
+func RunParallelHistoryScan(ctx context.Context, repoPath string, eng *detector.Engine, m *metrics.ScanMetrics) ([]types.Finding, error) {
+	if eng == nil {
+		return nil, fmt.Errorf("detector engine is nil")
+	}
 
 	treeScanner := &CommitTreeScanner{
 		BasePath: repoPath,
+		Engine:   eng,
 		Metrics:  m,
 	}
 
-	// Track history scan phase
 	if m != nil {
 		m.StartPhase(metrics.PhaseHistory)
 	}
@@ -78,14 +75,9 @@ func RunParallelHistoryScan(ctx context.Context, repoPath string, m *metrics.Sca
 
 	if m != nil {
 		m.EndPhase(metrics.PhaseHistory)
-	}
-
-	fmt.Println("\nBuilding lifecycle tracking...")
-	fmt.Printf("  %d findings across history\n", len(findings))
-
-	if m != nil {
 		m.StartPhase(metrics.PhaseLifecycle)
 	}
+
 	enriched := BuildLifecycle(ctx, findings, repoPath, m)
 	if m != nil {
 		m.EndPhase(metrics.PhaseLifecycle)
@@ -139,10 +131,7 @@ func BuildLifecycle(ctx context.Context, findings []types.Finding, repoPath stri
 	}
 
 	// Get commit order (oldest → newest)
-	commitOrder, err := git.GetCommitOrder(ctx, repoPath)
-	if err != nil {
-		log.Printf("Warning: could not get commit order, using hash order: %v", err)
-	}
+	commitOrder, _ := git.GetCommitOrder(ctx, repoPath)
 
 	// Sort all repository commit hashes by order index (oldest -> newest)
 	// so commits with zero findings still mark prior secrets as removed.
