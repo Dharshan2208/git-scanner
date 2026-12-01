@@ -9,35 +9,6 @@ A fast, concurrent Go CLI for detecting leaked API keys, tokens, credentials, an
 
 ---
 
-## Table of Contents
-
-- [git-scanner](#git-scanner)
-  - [Table of Contents](#table-of-contents)
-  - [Features](#features)
-  - [How It Works](#how-it-works)
-    - [Pipeline Walkthrough](#pipeline-walkthrough)
-  - [Installation](#installation)
-    - [Prerequisites](#prerequisites)
-    - [Build from Source](#build-from-source)
-    - [Install via `go install`](#install-via-go-install)
-    - [Run via Docker](#run-via-docker)
-    - [Run Without Building](#run-without-building)
-  - [Usage](#usage)
-    - [Common Examples](#common-examples)
-    - [Sample Output](#sample-output)
-  - [CLI Reference](#cli-reference)
-  - [Configuration \& Filtering](#configuration--filtering)
-    - [`.gitscannerignore`](#gitscannerignore)
-    - [Custom Signatures (`--signatures`)](#custom-signatures---signatures)
-  - [Scanning Scope \& Defaults](#scanning-scope--defaults)
-  - [Project Structure](#project-structure)
-  - [Development \& Testing](#development--testing)
-  - [Limitations](#limitations)
-  - [Contributing](#contributing)
-  - [License](#license)
-
----
-
 ## Features
 
 - **Three-Layer Secret Detection**:
@@ -50,7 +21,7 @@ A fast, concurrent Go CLI for detecting leaked API keys, tokens, credentials, an
 - **Secret Lifecycle State Machine**: Tracks where each secret was introduced, the commit in which it was removed (including zero-finding cleanup commits), total exposed commits, and whether it remains active in `HEAD`.
 - **Configurable Filtering & Ignore Rules**: Supports `.gitscannerignore` files, repeatable `--exclude` globs, custom `--ext` extension lists, and `--entropy-threshold` tuning.
 - **Safe Output & CI Integration**: Redacts secrets while preserving recognizable prefixes, writes reports with `0600` file permissions in Markdown or JSON (with embedded phase timings and counters), prints a structured `SCAN SUMMARY`, and supports `--fail-on-findings` for CI gates.
-- **Graceful Cancellation**: Propagates `SIGINT`/`SIGTERM` contexts cleanly across cloning, directory walking, worker pools, and aggregation.
+
 
 ---
 
